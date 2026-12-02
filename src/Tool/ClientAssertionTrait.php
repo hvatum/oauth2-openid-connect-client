@@ -46,12 +46,22 @@ trait ClientAssertionTrait
     ];
 
     /**
-     * Map key type to default algorithm
+     * Default algorithm for non-EC key types when the key has no alg.
+     * EC keys get theirs from $ecCurveToAlg instead.
      * @var array<string, string>
      */
     protected static array $ktyToAlg = [
-        'EC' => 'ES256',
         'RSA' => 'RS256',
+    ];
+
+    /**
+     * The only ECDSA algorithm each curve can sign with (RFC 7518 §3.4).
+     * @var array<string, string>
+     */
+    protected static array $ecCurveToAlg = [
+        'P-256' => 'ES256',
+        'P-384' => 'ES384',
+        'P-521' => 'ES512',
     ];
 
     /**
@@ -72,7 +82,7 @@ trait ClientAssertionTrait
     protected ?JWK $clientAssertionJwk = null;
 
     /**
-     * Key algorithm (ES256 or RS256)
+     * Signing algorithm, set from the key when it is first loaded
      */
     protected string $clientAssertionAlgorithm = 'RS256';
 
@@ -271,6 +281,22 @@ trait ClientAssertionTrait
         $kty = strtoupper($jwk->get('kty'));
         $alg = $jwk->has('alg') ? strtoupper($jwk->get('alg')) : null;
 
+        $curveAlg = null;
+        if ($kty === 'EC') {
+            $crv = $jwk->has('crv') ? $jwk->get('crv') : null;
+            if (!is_string($crv)) {
+                throw new \RuntimeException('EC key for client assertion has a missing or non-string crv');
+            }
+            $curveAlg = static::$ecCurveToAlg[$crv] ?? null;
+            if ($curveAlg === null) {
+                throw new \RuntimeException(sprintf(
+                    "Unsupported EC curve '%s' for client assertion. Supported: %s",
+                    $crv,
+                    implode(', ', array_keys(static::$ecCurveToAlg))
+                ));
+            }
+        }
+
         if ($alg !== null) {
             if (in_array($alg, static::$forbiddenAlgorithms, true)) {
                 throw new \RuntimeException(
@@ -283,13 +309,23 @@ trait ClientAssertionTrait
                     . 'Allowed: ' . implode(', ', static::$allowedAlgorithms)
                 );
             }
+            // web-token signs with any ES algorithm on any curve, so without this
+            // check a mismatch only shows up as a signature the OP rejects.
+            if ($curveAlg !== null && $alg !== $curveAlg) {
+                throw new \RuntimeException(
+                    "Algorithm '{$jwk->get('alg')}' does not match the key's curve "
+                    . "'{$jwk->get('crv')}', which signs with {$curveAlg}"
+                );
+            }
             $this->clientAssertionAlgorithm = $alg;
+        } elseif ($curveAlg !== null) {
+            $this->clientAssertionAlgorithm = $curveAlg;
         } elseif (isset(static::$ktyToAlg[$kty])) {
             $this->clientAssertionAlgorithm = static::$ktyToAlg[$kty];
         } else {
             throw new \RuntimeException(
                 "Unsupported key type '{$jwk->get('kty')}' for client assertion. "
-                . 'Supported: ' . implode(', ', array_keys(static::$ktyToAlg))
+                . 'Supported: ' . implode(', ', ['EC', ...array_keys(static::$ktyToAlg)])
             );
         }
 

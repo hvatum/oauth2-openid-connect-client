@@ -4,6 +4,13 @@ declare(strict_types=1);
 
 namespace Hvatum\OpenIDConnect\Client\Test\Tool;
 
+use Jose\Component\Core\AlgorithmManager;
+use Jose\Component\KeyManagement\JWKFactory;
+use Jose\Component\Signature\Algorithm\ES256;
+use Jose\Component\Signature\Algorithm\ES384;
+use Jose\Component\Signature\Algorithm\ES512;
+use Jose\Component\Signature\JWSVerifier;
+use Jose\Component\Signature\Serializer\CompactSerializer;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Hvatum\OpenIDConnect\Client\Test\TestHelper;
@@ -159,40 +166,194 @@ final class ClientAssertionTraitTest extends TestCase
         self::assertSame('PS256', $header['alg']);
     }
 
-    public function testEcPkcs8PemKeyDetectedAsEs256(): void
+    public static function ecCurveProvider(): array
     {
-        // Generate EC key — openssl_pkey_export produces PKCS#8 format
-        // ("-----BEGIN PRIVATE KEY-----") by default for EC keys
+        return [
+            'P-256' => ['prime256v1', 'ES256', ES256::class],
+            'P-384' => ['secp384r1', 'ES384', ES384::class],
+            'P-521' => ['secp521r1', 'ES512', ES512::class],
+        ];
+    }
+
+    /**
+     * @param class-string<\Jose\Component\Signature\Algorithm\SignatureAlgorithm> $algorithmClass
+     */
+    #[DataProvider('ecCurveProvider')]
+    public function testEcPkcs8PemKeyAlgorithmFollowsCurve(
+        string $opensslCurve,
+        string $expectedAlg,
+        string $algorithmClass
+    ): void {
         $resource = openssl_pkey_new([
             'private_key_type' => OPENSSL_KEYTYPE_EC,
-            'curve_name' => 'prime256v1',
+            'curve_name' => $opensslCurve,
         ]);
-
         openssl_pkey_export($resource, $privateKeyPem);
 
-        // Verify this is indeed a PKCS#8 PEM (generic header, not "EC PRIVATE KEY")
+        // PKCS#8 carries no alg, so the curve is all there is to go on
         self::assertStringContainsString('-----BEGIN PRIVATE KEY-----', $privateKeyPem);
         self::assertStringNotContainsString('EC PRIVATE KEY', $privateKeyPem);
-
-        $pemPath = TestHelper::createTempKeyFile($privateKeyPem);
 
         $history = [];
         $provider = TestHelper::fullProvider([
             TestHelper::wellKnownResponse(),
         ], $history, [
-            'privateKeyPath' => $pemPath,
+            'privateKeyPath' => TestHelper::createTempKeyFile($privateKeyPem),
             'keyId' => 'ec-pkcs8-test',
         ]);
 
         $request = $provider->debugAccessTokenRequestFromGrant('client_credentials');
         parse_str((string)$request->getBody(), $params);
-
         $assertion = $params['client_assertion'] ?? '';
-        $headerB64 = explode('.', $assertion)[0];
-        $header = json_decode(base64_decode(strtr($headerB64, '-_', '+/')), true);
 
-        // Must use ES256, not RS256 — this was the bug
-        self::assertSame('ES256', $header['alg']);
+        $jws = (new CompactSerializer())->unserialize($assertion);
+        self::assertSame($expectedAlg, $jws->getSignature(0)->getProtectedHeaderParameter('alg'));
+
+        $publicJwk = JWKFactory::createFromKey($privateKeyPem)->toPublic();
+        $verifier = new JWSVerifier(new AlgorithmManager([new $algorithmClass()]));
+        self::assertTrue($verifier->verifyWithKey($jws, $publicJwk, 0));
+    }
+
+    public static function ecJwkProvider(): array
+    {
+        $cases = [];
+        foreach (self::ecCurveProvider() as $name => [$opensslCurve, $expectedAlg, $algorithmClass]) {
+            $cases["$name without alg"] = [$opensslCurve, null, $expectedAlg, $algorithmClass];
+            $cases["$name with alg"] = [$opensslCurve, $expectedAlg, $expectedAlg, $algorithmClass];
+        }
+        return $cases;
+    }
+
+    /**
+     * @param class-string<\Jose\Component\Signature\Algorithm\SignatureAlgorithm> $algorithmClass
+     */
+    #[DataProvider('ecJwkProvider')]
+    public function testEcJwkAlgorithmFollowsCurve(
+        string $opensslCurve,
+        ?string $jwkAlg,
+        string $expectedAlg,
+        string $algorithmClass
+    ): void {
+        $resource = openssl_pkey_new([
+            'private_key_type' => OPENSSL_KEYTYPE_EC,
+            'curve_name' => $opensslCurve,
+        ]);
+        openssl_pkey_export($resource, $privateKeyPem);
+        $jwk = JWKFactory::createFromKey($privateKeyPem)->all() + ['kid' => 'ec-jwk-test'];
+        if ($jwkAlg !== null) {
+            $jwk['alg'] = $jwkAlg;
+        }
+
+        $history = [];
+        $provider = TestHelper::fullProvider([
+            TestHelper::wellKnownResponse(),
+        ], $history, [
+            'privateKey' => json_encode($jwk),
+        ]);
+
+        $request = $provider->debugAccessTokenRequestFromGrant('client_credentials');
+        parse_str((string)$request->getBody(), $params);
+
+        $jws = (new CompactSerializer())->unserialize($params['client_assertion'] ?? '');
+        self::assertSame($expectedAlg, $jws->getSignature(0)->getProtectedHeaderParameter('alg'));
+
+        $publicJwk = JWKFactory::createFromKey($privateKeyPem)->toPublic();
+        $verifier = new JWSVerifier(new AlgorithmManager([new $algorithmClass()]));
+        self::assertTrue($verifier->verifyWithKey($jws, $publicJwk, 0));
+    }
+
+    public static function ecCurveMismatchProvider(): array
+    {
+        return [
+            'ES256 on P-384' => ['secp384r1', 'ES256', "Algorithm 'ES256' does not match the key's curve 'P-384', which signs with ES384"],
+            // web-token would sign and verify this pair without complaint
+            'ES384 on P-256' => ['prime256v1', 'ES384', "Algorithm 'ES384' does not match the key's curve 'P-256', which signs with ES256"],
+        ];
+    }
+
+    #[DataProvider('ecCurveMismatchProvider')]
+    public function testEcJwkWithAlgForAnotherCurveThrowsError(
+        string $opensslCurve,
+        string $jwkAlg,
+        string $expectedMessage
+    ): void {
+        $resource = openssl_pkey_new([
+            'private_key_type' => OPENSSL_KEYTYPE_EC,
+            'curve_name' => $opensslCurve,
+        ]);
+        openssl_pkey_export($resource, $privateKeyPem);
+        $jwk = JWKFactory::createFromKey($privateKeyPem)->all() + ['alg' => $jwkAlg, 'kid' => 'ec-mismatch'];
+
+        $history = [];
+        $provider = TestHelper::fullProvider([
+            TestHelper::wellKnownResponse(),
+        ], $history, [
+            'privateKey' => json_encode($jwk),
+        ]);
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage($expectedMessage);
+
+        $provider->debugAccessTokenRequestFromGrant('client_credentials');
+    }
+
+    public static function ecMissingCurveProvider(): array
+    {
+        return [
+            'missing' => [null],
+            'non-string' => [5],
+        ];
+    }
+
+    #[DataProvider('ecMissingCurveProvider')]
+    public function testEcJwkWithMissingOrNonStringCurveThrowsError(?int $crv): void
+    {
+        $resource = openssl_pkey_new([
+            'private_key_type' => OPENSSL_KEYTYPE_EC,
+            'curve_name' => 'prime256v1',
+        ]);
+        openssl_pkey_export($resource, $privateKeyPem);
+        $jwk = JWKFactory::createFromKey($privateKeyPem)->all() + ['kid' => 'ec-no-crv'];
+        unset($jwk['crv']);
+        if ($crv !== null) {
+            $jwk['crv'] = $crv;
+        }
+
+        $history = [];
+        $provider = TestHelper::fullProvider([
+            TestHelper::wellKnownResponse(),
+        ], $history, [
+            'privateKey' => json_encode($jwk),
+        ]);
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('EC key for client assertion has a missing or non-string crv');
+
+        $provider->debugAccessTokenRequestFromGrant('client_credentials');
+    }
+
+    public function testEcJwkWithUnsupportedCurveThrowsError(): void
+    {
+        $jwk = [
+            'kty' => 'EC',
+            'crv' => 'secp256k1',
+            'kid' => 'ec-k1',
+            'x' => TestHelper::base64UrlEncode(random_bytes(32)),
+            'y' => TestHelper::base64UrlEncode(random_bytes(32)),
+            'd' => TestHelper::base64UrlEncode(random_bytes(32)),
+        ];
+
+        $history = [];
+        $provider = TestHelper::fullProvider([
+            TestHelper::wellKnownResponse(),
+        ], $history, [
+            'privateKey' => json_encode($jwk),
+        ]);
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage("Unsupported EC curve 'secp256k1' for client assertion");
+
+        $provider->debugAccessTokenRequestFromGrant('client_credentials');
     }
 
     public function testMissingPrivateKeyFileThrowsAtConstruction(): void
@@ -339,6 +500,29 @@ final class ClientAssertionTraitTest extends TestCase
 
         $this->expectException(\RuntimeException::class);
         $this->expectExceptionMessage('Client assertion algorithm "ES256" is not supported by the authorization server');
+        $provider->debugAccessTokenRequestFromGrant('client_credentials');
+    }
+
+    public function testCurveDerivedAlgRejectedWhenNotInServerList(): void
+    {
+        $resource = openssl_pkey_new([
+            'private_key_type' => OPENSSL_KEYTYPE_EC,
+            'curve_name' => 'secp384r1',
+        ]);
+        openssl_pkey_export($resource, $privateKeyPem);
+
+        $history = [];
+        $provider = TestHelper::fullProvider([
+            TestHelper::wellKnownResponse([
+                'token_endpoint_auth_signing_alg_values_supported' => ['ES256', 'RS256'],
+            ]),
+        ], $history, [
+            'privateKey' => $privateKeyPem,
+            'keyId' => 'kid-p384',
+        ]);
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('Client assertion algorithm "ES384" is not supported by the authorization server');
         $provider->debugAccessTokenRequestFromGrant('client_credentials');
     }
 

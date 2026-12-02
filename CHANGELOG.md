@@ -8,6 +8,17 @@ While the major version is 0, breaking changes are released in minor versions.
 
 Releases before 0.4.0 predate this file; see the git history for those.
 
+## [Unreleased]
+
+### Fixed
+
+- Client assertions with an EC key now sign with the algorithm its curve
+  requires (RFC 7518 §3.4): ES384 for P-384 and ES512 for P-521. Such keys
+  without an `alg` used to be signed as ES256, which the OP rejects.
+- An EC JWK whose `alg` does not match its curve, or whose curve is missing
+  or not P-256, P-384 or P-521, is now refused with a clear error when the
+  key is first used.
+
 ## [0.7.0] - 2026-12-02
 
 ### Breaking
