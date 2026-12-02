@@ -111,7 +111,7 @@ final class TestHelper
             [$privateKey, , $jwk] = self::generateEcKeyPair();
             $resource = openssl_pkey_get_private($privateKey);
             $details = openssl_pkey_get_details($resource);
-            $jwk['d'] = rtrim(strtr(base64_encode($details['ec']['d']), '+/', '-_'), '=');
+            $jwk['d'] = rtrim(strtr(base64_encode(str_pad($details['ec']['d'], 32, "\0", STR_PAD_LEFT)), '+/', '-_'), '=');
             $jwk['kid'] = 'test-client-key';
             $options['privateKeyPath'] = self::createTempKeyFile(json_encode($jwk));
         }
@@ -147,8 +147,8 @@ final class TestHelper
         $details = openssl_pkey_get_details($resource);
         $publicKey = $details['key'];
 
-        $x = rtrim(strtr(base64_encode($details['ec']['x']), '+/', '-_'), '=');
-        $y = rtrim(strtr(base64_encode($details['ec']['y']), '+/', '-_'), '=');
+        $x = rtrim(strtr(base64_encode(str_pad($details['ec']['x'], 32, "\0", STR_PAD_LEFT)), '+/', '-_'), '=');
+        $y = rtrim(strtr(base64_encode(str_pad($details['ec']['y'], 32, "\0", STR_PAD_LEFT)), '+/', '-_'), '=');
 
         $jwk = [
             'kty' => 'EC',
@@ -221,9 +221,9 @@ final class TestHelper
         $jwkData = [
             'kty' => 'EC',
             'crv' => 'P-256',
-            'x' => rtrim(strtr(base64_encode($details['ec']['x']), '+/', '-_'), '='),
-            'y' => rtrim(strtr(base64_encode($details['ec']['y']), '+/', '-_'), '='),
-            'd' => rtrim(strtr(base64_encode($details['ec']['d']), '+/', '-_'), '='),
+            'x' => rtrim(strtr(base64_encode(str_pad($details['ec']['x'], 32, "\0", STR_PAD_LEFT)), '+/', '-_'), '='),
+            'y' => rtrim(strtr(base64_encode(str_pad($details['ec']['y'], 32, "\0", STR_PAD_LEFT)), '+/', '-_'), '='),
+            'd' => rtrim(strtr(base64_encode(str_pad($details['ec']['d'], 32, "\0", STR_PAD_LEFT)), '+/', '-_'), '='),
         ];
 
         $jwk = new JWK($jwkData);

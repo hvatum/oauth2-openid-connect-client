@@ -19,7 +19,7 @@ final class TokenEndpointAudienceTestHelper
             [$privateKey, , $jwk] = TestHelper::generateEcKeyPair();
             $resource = openssl_pkey_get_private($privateKey);
             $details = openssl_pkey_get_details($resource);
-            $jwk['d'] = rtrim(strtr(base64_encode($details['ec']['d']), '+/', '-_'), '=');
+            $jwk['d'] = rtrim(strtr(base64_encode(str_pad($details['ec']['d'], 32, "\0", STR_PAD_LEFT)), '+/', '-_'), '=');
             $jwk['kid'] = 'test-client-key';
             $options['privateKeyPath'] = TestHelper::createTempKeyFile(json_encode($jwk));
         }

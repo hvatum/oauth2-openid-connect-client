@@ -16,7 +16,7 @@ final class ClientAssertionTraitTest extends TestCase
 
         $resource = openssl_pkey_get_private($privateKey);
         $details = openssl_pkey_get_details($resource);
-        $jwk['d'] = rtrim(strtr(base64_encode($details['ec']['d']), '+/', '-_'), '=');
+        $jwk['d'] = rtrim(strtr(base64_encode(str_pad($details['ec']['d'], 32, "\0", STR_PAD_LEFT)), '+/', '-_'), '=');
         $jwk['kid'] = 'kid-1';
 
         $privPath = TestHelper::createTempKeyFile(json_encode($jwk));
@@ -260,7 +260,7 @@ final class ClientAssertionTraitTest extends TestCase
 
         $resource = openssl_pkey_get_private($privateKey);
         $details = openssl_pkey_get_details($resource);
-        $jwk['d'] = rtrim(strtr(base64_encode($details['ec']['d']), '+/', '-_'), '=');
+        $jwk['d'] = rtrim(strtr(base64_encode(str_pad($details['ec']['d'], 32, "\0", STR_PAD_LEFT)), '+/', '-_'), '=');
         $jwk['kid'] = 'kid-1';
 
         $privPath = TestHelper::createTempKeyFile(json_encode($jwk));
@@ -290,7 +290,7 @@ final class ClientAssertionTraitTest extends TestCase
 
         $resource = openssl_pkey_get_private($privateKey);
         $details = openssl_pkey_get_details($resource);
-        $jwk['d'] = rtrim(strtr(base64_encode($details['ec']['d']), '+/', '-_'), '=');
+        $jwk['d'] = rtrim(strtr(base64_encode(str_pad($details['ec']['d'], 32, "\0", STR_PAD_LEFT)), '+/', '-_'), '=');
         $jwk['kid'] = 'kid-1';
 
         $privPath = TestHelper::createTempKeyFile(json_encode($jwk));
@@ -322,7 +322,7 @@ final class ClientAssertionTraitTest extends TestCase
 
         $resource = openssl_pkey_get_private($privateKey);
         $details = openssl_pkey_get_details($resource);
-        $jwk['d'] = rtrim(strtr(base64_encode($details['ec']['d']), '+/', '-_'), '=');
+        $jwk['d'] = rtrim(strtr(base64_encode(str_pad($details['ec']['d'], 32, "\0", STR_PAD_LEFT)), '+/', '-_'), '=');
         $jwk['kid'] = 'kid-1';
 
         $privPath = TestHelper::createTempKeyFile(json_encode($jwk));
@@ -348,7 +348,7 @@ final class ClientAssertionTraitTest extends TestCase
 
         $resource = openssl_pkey_get_private($privateKey);
         $details = openssl_pkey_get_details($resource);
-        $jwk['d'] = rtrim(strtr(base64_encode($details['ec']['d']), '+/', '-_'), '=');
+        $jwk['d'] = rtrim(strtr(base64_encode(str_pad($details['ec']['d'], 32, "\0", STR_PAD_LEFT)), '+/', '-_'), '=');
         $jwk['kid'] = 'kid-1';
 
         $privPath = TestHelper::createTempKeyFile(json_encode($jwk));
@@ -376,7 +376,7 @@ final class ClientAssertionTraitTest extends TestCase
         [$privateKey, , $jwk] = TestHelper::generateEcKeyPair();
         $resource = openssl_pkey_get_private($privateKey);
         $details = openssl_pkey_get_details($resource);
-        $jwk['d'] = rtrim(strtr(base64_encode($details['ec']['d']), '+/', '-_'), '=');
+        $jwk['d'] = rtrim(strtr(base64_encode(str_pad($details['ec']['d'], 32, "\0", STR_PAD_LEFT)), '+/', '-_'), '=');
         $jwk['kid'] = 'raw-jwk-env';
 
         $history = [];
@@ -455,7 +455,7 @@ final class ClientAssertionTraitTest extends TestCase
         [$privateKey, , $jwk] = TestHelper::generateEcKeyPair();
         $resource = openssl_pkey_get_private($privateKey);
         $details = openssl_pkey_get_details($resource);
-        $jwk['d'] = rtrim(strtr(base64_encode($details['ec']['d']), '+/', '-_'), '=');
+        $jwk['d'] = rtrim(strtr(base64_encode(str_pad($details['ec']['d'], 32, "\0", STR_PAD_LEFT)), '+/', '-_'), '=');
         $jwk['kid'] = 'fallback-wins';
         $path = TestHelper::createTempKeyFile(json_encode($jwk));
 
@@ -487,7 +487,7 @@ final class ClientAssertionTraitTest extends TestCase
         [$privateKey, , $jwk] = TestHelper::generateEcKeyPair();
         $resource = openssl_pkey_get_private($privateKey);
         $details = openssl_pkey_get_details($resource);
-        $jwk['d'] = rtrim(strtr(base64_encode($details['ec']['d']), '+/', '-_'), '=');
+        $jwk['d'] = rtrim(strtr(base64_encode(str_pad($details['ec']['d'], 32, "\0", STR_PAD_LEFT)), '+/', '-_'), '=');
         $jwk['kid'] = 'bom-jwk';
 
         $history = [];
@@ -582,7 +582,7 @@ final class ClientAssertionTraitTest extends TestCase
         [$privateKey, , $jwk] = TestHelper::generateEcKeyPair();
         $resource = openssl_pkey_get_private($privateKey);
         $details = openssl_pkey_get_details($resource);
-        $jwk['d'] = rtrim(strtr(base64_encode($details['ec']['d']), '+/', '-_'), '=');
+        $jwk['d'] = rtrim(strtr(base64_encode(str_pad($details['ec']['d'], 32, "\0", STR_PAD_LEFT)), '+/', '-_'), '=');
         $jwk['kid'] = 'null-fallback';
         $path = TestHelper::createTempKeyFile(json_encode($jwk));
 

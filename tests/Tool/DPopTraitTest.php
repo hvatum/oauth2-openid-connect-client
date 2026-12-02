@@ -590,7 +590,7 @@ final class DPopTraitTest extends TestCase
         [$privateKey, , $jwk] = TestHelper::generateEcKeyPair();
         $resource = openssl_pkey_get_private($privateKey);
         $details = openssl_pkey_get_details($resource);
-        $jwk['d'] = rtrim(strtr(base64_encode($details['ec']['d']), '+/', '-_'), '=');
+        $jwk['d'] = rtrim(strtr(base64_encode(str_pad($details['ec']['d'], 32, "\0", STR_PAD_LEFT)), '+/', '-_'), '=');
         $jwks = json_encode(['keys' => [$jwk]]);
 
         $history = [];
@@ -619,8 +619,8 @@ final class DPopTraitTest extends TestCase
         [$privateKeyPem] = TestHelper::generateEcKeyPair();
         $privateResource = openssl_pkey_get_private($privateKeyPem);
         $details = openssl_pkey_get_details($privateResource);
-        $expectedX = rtrim(strtr(base64_encode($details['ec']['x']), '+/', '-_'), '=');
-        $expectedY = rtrim(strtr(base64_encode($details['ec']['y']), '+/', '-_'), '=');
+        $expectedX = rtrim(strtr(base64_encode(str_pad($details['ec']['x'], 32, "\0", STR_PAD_LEFT)), '+/', '-_'), '=');
+        $expectedY = rtrim(strtr(base64_encode(str_pad($details['ec']['y'], 32, "\0", STR_PAD_LEFT)), '+/', '-_'), '=');
 
         $history = [];
         $provider = TestHelper::fullProvider([
