@@ -37,6 +37,9 @@ trait WellKnownConfigTrait
     {
         // Enforce HTTPS for security - prevents MITM attacks on configuration discovery
         $scheme = parse_url($wellKnownUrl, PHP_URL_SCHEME);
+        if ($scheme === false) {
+            throw new \InvalidArgumentException('Well-known configuration URL is not a valid URL');
+        }
         if ($scheme === null || strtolower($scheme) !== 'https') {
             throw new \InvalidArgumentException(
                 'Well-known configuration URL must use HTTPS to prevent man-in-the-middle attacks'
@@ -182,6 +185,13 @@ trait WellKnownConfigTrait
         }
 
         $scheme = parse_url($value, PHP_URL_SCHEME);
+        if ($scheme === false) {
+            throw new IdentityProviderException(
+                sprintf('Invalid well-known configuration: %s is not a valid URL', $field),
+                0,
+                null
+            );
+        }
         if ($scheme === null || strtolower($scheme) !== 'https') {
             throw new IdentityProviderException(
                 sprintf('Invalid well-known configuration: %s must use https URL', $field),

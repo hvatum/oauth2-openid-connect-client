@@ -694,6 +694,36 @@ final class OpenIDConnectProviderTest extends TestCase
         $provider->getAuthorizationUrl();
     }
 
+    public function testDiscoveryRejectsMalformedWellKnownUrl(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('Well-known configuration URL is not a valid URL');
+
+        $history = [];
+        $httpClient = TestHelper::httpClient([], $history);
+
+        // parse_url() returns false here, not null.
+        new \Hvatum\OpenIDConnect\Client\Provider\OpenIDConnectProvider([
+            'clientId' => 'test',
+            'issuer' => 'https://idp.test:99999',
+        ], [
+            'httpClient' => $httpClient,
+        ]);
+    }
+
+    public function testDiscoveryRejectsMalformedEndpointUrl(): void
+    {
+        $this->expectException(\League\OAuth2\Client\Provider\Exception\IdentityProviderException::class);
+        $this->expectExceptionMessage('token_endpoint is not a valid URL');
+
+        $history = [];
+        TestHelper::basicProvider([
+            TestHelper::wellKnownResponse([
+                'token_endpoint' => 'https:///oauth2/token',
+            ]),
+        ], $history);
+    }
+
     public function testDiscoveryRejectsNonHttpsWellKnownUrl(): void
     {
         $this->expectException(\InvalidArgumentException::class);
