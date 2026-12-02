@@ -171,20 +171,25 @@ It returns `null` when discovery advertises no `end_session_endpoint`; logging
 out locally is then all you can do.
 
 ```php
+// The raw ID token, saved at login from $provider->getIdToken()
 $idToken = $_SESSION['id_token'] ?? null;
 session_destroy();
 
 $url = $provider->getEndSessionUrl(
     $idToken,                          // id_token_hint
     'https://your-app.com/loggedout',  // post_logout_redirect_uri, registered at the OP
-    bin2hex(random_bytes(16)),         // state, optional
-    ['ui_locales' => 'nb'],            // other parameters, optional
 );
 header('Location: ' . ($url ?? '/loggedout'));
+exit;
 ```
 
 `client_id` is always included, since some OPs only honour
-`post_logout_redirect_uri` when they can tie it to a client.
+`post_logout_redirect_uri` when they can tie it to a client. The optional
+third argument is `state`, which the OP passes back to
+`post_logout_redirect_uri` when it redirects there. It is only useful if you
+keep it somewhere that survives the local logout, such as a short-lived
+cookie, and compare it when the browser returns. The fourth argument takes
+further parameters such as `logout_hint` or `ui_locales`.
 
 ### UserInfo Responses
 
