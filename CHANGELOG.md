@@ -8,7 +8,7 @@ While the major version is 0, breaking changes are released in minor versions.
 
 Releases before 0.4.0 predate this file; see the git history for those.
 
-## [Unreleased]
+## [0.7.1] - 2026-12-02
 
 ### Fixed
 
