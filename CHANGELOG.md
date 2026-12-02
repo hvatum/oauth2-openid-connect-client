@@ -8,6 +8,15 @@ While the major version is 0, breaking changes are released in minor versions.
 
 Releases before 0.4.0 predate this file; see the git history for those.
 
+## [Unreleased]
+
+### Added
+
+- `getEndSessionUrl()` builds the RP-initiated logout URL (OpenID Connect
+  RP-Initiated Logout 1.0 §2) with `id_token_hint`, `client_id`,
+  `post_logout_redirect_uri`, `state` and any extra parameters, or returns
+  `null` when the OP has no `end_session_endpoint`.
+
 ## [0.6.0] - 2026-11-02
 
 ### Breaking
