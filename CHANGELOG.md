@@ -18,6 +18,10 @@ Releases before 0.4.0 predate this file; see the git history for those.
 - An EC JWK whose `alg` does not match its curve, or whose curve is missing
   or not P-256, P-384 or P-521, is now refused with a clear error when the
   key is first used.
+- A client assertion key whose `alg` does not fit its key type (such as an
+  RSA key with `ES256`), whose `alg` is not in upper case (`rs256`), or
+  whose `alg` or `kty` is not a string, is now refused with a clear error
+  instead of failing inside the signer or with a `TypeError`.
 
 ## [0.7.0] - 2026-12-02
 

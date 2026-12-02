@@ -14,6 +14,7 @@ use Jose\Component\Signature\Serializer\CompactSerializer;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Hvatum\OpenIDConnect\Client\Test\TestHelper;
+use Hvatum\OpenIDConnect\Client\Test\TestProvider;
 
 final class ClientAssertionTraitTest extends TestCase
 {
@@ -79,6 +80,24 @@ final class ClientAssertionTraitTest extends TestCase
         self::assertSame('RS256', $header['alg']);
     }
 
+    public function testSubclassRsaDefaultIsHonoured(): void
+    {
+        [, $jwk] = $this->generateRsaPrivateJwk('rsa-ps256-default');
+
+        $history = [];
+        $provider = TestHelper::fullProvider([
+            TestHelper::wellKnownResponse(),
+        ], $history, [
+            'privateKey' => json_encode($jwk),
+        ], Ps256DefaultTestProvider::class);
+
+        $request = $provider->debugAccessTokenRequestFromGrant('client_credentials');
+        parse_str((string)$request->getBody(), $params);
+
+        $jws = (new CompactSerializer())->unserialize($params['client_assertion'] ?? '');
+        self::assertSame('PS256', $jws->getSignature(0)->getProtectedHeaderParameter('alg'));
+    }
+
     public function testMissingKeyTypeGivesHelpfulError(): void
     {
         $jwkPath = TestHelper::createTempKeyFile(json_encode(['kid' => 'no-kty']));
@@ -137,6 +156,53 @@ final class ClientAssertionTraitTest extends TestCase
 
         $this->expectException(\RuntimeException::class);
         $this->expectExceptionMessage('not allowed');
+
+        $provider->debugAccessTokenRequestFromGrant('client_credentials');
+    }
+
+    public static function invalidRsaAlgProvider(): array
+    {
+        return [
+            'EC alg' => ['ES256', "Algorithm 'ES256' cannot be used with key type 'RSA'. Use one of: RS256, RS384, RS512, PS256, PS384, PS512"],
+            'lowercase' => ['rs256', "Algorithm 'rs256' must be written 'RS256'; alg values are case-sensitive"],
+            'registered none' => ['none', "Algorithm 'none' is not allowed for client assertions"],
+            'non-string' => [256, 'Client assertion key has a non-string alg'],
+        ];
+    }
+
+    #[DataProvider('invalidRsaAlgProvider')]
+    public function testRsaJwkWithInvalidAlgThrowsError(string|int $alg, string $expectedMessage): void
+    {
+        [, $jwk] = $this->generateRsaPrivateJwk('rsa-bad-alg');
+        $jwk['alg'] = $alg;
+
+        $history = [];
+        $provider = TestHelper::fullProvider([
+            TestHelper::wellKnownResponse(),
+        ], $history, [
+            'privateKey' => json_encode($jwk),
+        ]);
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage($expectedMessage);
+
+        $provider->debugAccessTokenRequestFromGrant('client_credentials');
+    }
+
+    public function testJwkWithNonStringKtyThrowsError(): void
+    {
+        [, $jwk] = $this->generateRsaPrivateJwk('rsa-bad-kty');
+        $jwk['kty'] = 5;
+
+        $history = [];
+        $provider = TestHelper::fullProvider([
+            TestHelper::wellKnownResponse(),
+        ], $history, [
+            'privateKey' => json_encode($jwk),
+        ]);
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('Client assertion key has a non-string kty');
 
         $provider->debugAccessTokenRequestFromGrant('client_credentials');
     }
@@ -822,4 +888,14 @@ final class ClientAssertionTraitTest extends TestCase
     {
         return rtrim(strtr(base64_encode($data), '+/', '-_'), '=');
     }
+}
+
+/**
+ * A subclass that changes the RSA default, as a profile with stricter algorithm rules might.
+ */
+class Ps256DefaultTestProvider extends TestProvider
+{
+    protected static array $ktyToAlg = [
+        'RSA' => 'PS256',
+    ];
 }
