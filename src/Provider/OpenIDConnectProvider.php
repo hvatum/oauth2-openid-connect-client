@@ -1587,6 +1587,47 @@ class OpenIDConnectProvider extends AbstractProvider
     }
 
     /**
+     * Build the RP-initiated logout URL (OpenID Connect RP-Initiated Logout
+     * 1.0 §2), or null when the OP advertises no end_session_endpoint.
+     *
+     * client_id is always sent: §2 lets the OP use it to check
+     * post_logout_redirect_uri against the client's registered URIs, and
+     * some OPs ignore the redirect without it. Named arguments win over
+     * same-named keys in $extraParams (logout_hint, ui_locales, ...).
+     *
+     * @param array<string, string> $extraParams
+     */
+    public function getEndSessionUrl(
+        ?string $idTokenHint = null,
+        ?string $postLogoutRedirectUri = null,
+        ?string $state = null,
+        array $extraParams = []
+    ): ?string {
+        $endpoint = $this->getEndSessionEndpoint();
+        if ($endpoint === null || $endpoint === '') {
+            return null;
+        }
+
+        $params = array_filter(
+            array_merge($extraParams, [
+                'id_token_hint' => $idTokenHint,
+                'client_id' => $this->clientId,
+                'post_logout_redirect_uri' => $postLogoutRedirectUri,
+                'state' => $state,
+            ]),
+            static fn ($value): bool => $value !== null && $value !== ''
+        );
+
+        if ($params === []) {
+            return $endpoint;
+        }
+
+        $separator = parse_url($endpoint, PHP_URL_QUERY) === null ? '?' : '&';
+
+        return $endpoint . $separator . http_build_query($params, '', '&', PHP_QUERY_RFC3986);
+    }
+
+    /**
      * Validate ID token
      *
      * @param string $idToken The ID token JWT

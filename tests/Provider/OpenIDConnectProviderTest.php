@@ -65,6 +65,85 @@ final class OpenIDConnectProviderTest extends TestCase
         self::assertSame('https://idp.test/oauth2/logout', $provider->getEndSessionEndpoint());
     }
 
+    public function testEndSessionUrlIsNullWithoutEndpoint(): void
+    {
+        $history = [];
+        $provider = TestHelper::basicProvider([
+            TestHelper::wellKnownResponse(),
+        ], $history);
+
+        self::assertNull($provider->getEndSessionUrl('id.token.hint', 'https://rp.test/loggedout'));
+    }
+
+    public function testEndSessionUrlCarriesAllParameters(): void
+    {
+        $history = [];
+        $provider = TestHelper::basicProvider([
+            TestHelper::wellKnownResponse([
+                'end_session_endpoint' => 'https://idp.test/oauth2/logout',
+            ]),
+        ], $history);
+
+        $url = $provider->getEndSessionUrl('id.token.hint', 'https://rp.test/logged out?x=1', 'st&te');
+
+        self::assertSame('https://idp.test/oauth2/logout', strtok($url, '?'));
+        parse_str((string)parse_url($url, PHP_URL_QUERY), $query);
+        self::assertSame([
+            'id_token_hint' => 'id.token.hint',
+            'client_id' => 'client-123',
+            'post_logout_redirect_uri' => 'https://rp.test/logged out?x=1',
+            'state' => 'st&te',
+        ], $query);
+        self::assertStringNotContainsString('+', $url, 'spaces are percent-encoded (RFC 3986)');
+    }
+
+    public function testEndSessionUrlWithOnlyClientId(): void
+    {
+        $history = [];
+        $provider = TestHelper::basicProvider([
+            TestHelper::wellKnownResponse([
+                'end_session_endpoint' => 'https://idp.test/oauth2/logout',
+            ]),
+        ], $history);
+
+        self::assertSame('https://idp.test/oauth2/logout?client_id=client-123', $provider->getEndSessionUrl());
+        self::assertSame('https://idp.test/oauth2/logout?client_id=client-123', $provider->getEndSessionUrl('', ''));
+    }
+
+    public function testEndSessionUrlAppendsToExistingQuery(): void
+    {
+        $history = [];
+        $provider = TestHelper::basicProvider([
+            TestHelper::wellKnownResponse([
+                'end_session_endpoint' => 'https://idp.test/logout?p=tenant',
+            ]),
+        ], $history);
+
+        self::assertSame(
+            'https://idp.test/logout?p=tenant&id_token_hint=h&client_id=client-123',
+            $provider->getEndSessionUrl('h')
+        );
+    }
+
+    public function testEndSessionUrlExtraParamsCannotOverrideNamedOnes(): void
+    {
+        $history = [];
+        $provider = TestHelper::basicProvider([
+            TestHelper::wellKnownResponse([
+                'end_session_endpoint' => 'https://idp.test/oauth2/logout',
+            ]),
+        ], $history);
+
+        $url = $provider->getEndSessionUrl('h', null, null, [
+            'ui_locales' => 'nb en',
+            'client_id' => 'someone-else',
+            'id_token_hint' => 'other',
+        ]);
+
+        parse_str((string)parse_url($url, PHP_URL_QUERY), $query);
+        self::assertEquals(['ui_locales' => 'nb en', 'id_token_hint' => 'h', 'client_id' => 'client-123'], $query);
+    }
+
     public function testClientAssertionIsOptional(): void
     {
         $history = [];
@@ -483,6 +562,45 @@ final class OpenIDConnectProviderTest extends TestCase
         ], $history);
     }
 
+    public function testDiscoveryRejectsNonHttpsEndSessionEndpoint(): void
+    {
+        $this->expectException(\League\OAuth2\Client\Provider\Exception\IdentityProviderException::class);
+        $this->expectExceptionMessage('end_session_endpoint must use https URL');
+
+        $history = [];
+        TestHelper::basicProvider([
+            TestHelper::wellKnownResponse([
+                'end_session_endpoint' => 'http://idp.test/oauth2/logout',
+            ]),
+        ], $history);
+    }
+
+    public function testDiscoveryRejectsEndSessionEndpointWithFragment(): void
+    {
+        $this->expectException(\League\OAuth2\Client\Provider\Exception\IdentityProviderException::class);
+        $this->expectExceptionMessage('end_session_endpoint must not contain a fragment');
+
+        $history = [];
+        TestHelper::basicProvider([
+            TestHelper::wellKnownResponse([
+                'end_session_endpoint' => 'https://idp.test/oauth2/logout?p=1#f',
+            ]),
+        ], $history);
+    }
+
+    public function testDiscoveryRejectsEndSessionEndpointWithEmptyFragment(): void
+    {
+        $this->expectException(\League\OAuth2\Client\Provider\Exception\IdentityProviderException::class);
+        $this->expectExceptionMessage('end_session_endpoint must not contain a fragment');
+
+        $history = [];
+        TestHelper::basicProvider([
+            TestHelper::wellKnownResponse([
+                'end_session_endpoint' => 'https://idp.test/oauth2/logout#',
+            ]),
+        ], $history);
+    }
+
     public function testDiscoveryRejectsNonHttpsJwksUri(): void
     {
         $this->expectException(\League\OAuth2\Client\Provider\Exception\IdentityProviderException::class);
@@ -574,6 +692,36 @@ final class OpenIDConnectProviderTest extends TestCase
         $this->expectExceptionMessage('request_uri');
 
         $provider->getAuthorizationUrl();
+    }
+
+    public function testDiscoveryRejectsMalformedWellKnownUrl(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('Well-known configuration URL is not a valid URL');
+
+        $history = [];
+        $httpClient = TestHelper::httpClient([], $history);
+
+        // parse_url() returns false here, not null.
+        new \Hvatum\OpenIDConnect\Client\Provider\OpenIDConnectProvider([
+            'clientId' => 'test',
+            'issuer' => 'https://idp.test:99999',
+        ], [
+            'httpClient' => $httpClient,
+        ]);
+    }
+
+    public function testDiscoveryRejectsMalformedEndpointUrl(): void
+    {
+        $this->expectException(\League\OAuth2\Client\Provider\Exception\IdentityProviderException::class);
+        $this->expectExceptionMessage('token_endpoint is not a valid URL');
+
+        $history = [];
+        TestHelper::basicProvider([
+            TestHelper::wellKnownResponse([
+                'token_endpoint' => 'https:///oauth2/token',
+            ]),
+        ], $history);
     }
 
     public function testDiscoveryRejectsNonHttpsWellKnownUrl(): void

@@ -163,6 +163,34 @@ $claims = $provider->validateIdToken($idTokenJwt, $expectedNonce);
 
 Validates: signature (ES256/384/512, RS256/384/512, PS256/384/512), issuer, audience, expiration, nonce, and more.
 
+### Logout (RP-Initiated Logout)
+
+`getEndSessionUrl()` builds the URL to send the browser to so the OP ends
+its session too ([OpenID Connect RP-Initiated Logout 1.0](https://openid.net/specs/openid-connect-rpinitiated-1_0.html)).
+It returns `null` when discovery advertises no `end_session_endpoint`; logging
+out locally is then all you can do.
+
+```php
+// The raw ID token, saved at login from $provider->getIdToken()
+$idToken = $_SESSION['id_token'] ?? null;
+session_destroy();
+
+$url = $provider->getEndSessionUrl(
+    $idToken,                          // id_token_hint
+    'https://your-app.com/loggedout',  // post_logout_redirect_uri, registered at the OP
+);
+header('Location: ' . ($url ?? '/loggedout'));
+exit;
+```
+
+`client_id` is always included, since some OPs only honour
+`post_logout_redirect_uri` when they can tie it to a client. The optional
+third argument is `state`, which the OP passes back to
+`post_logout_redirect_uri` when it redirects there. It is only useful if you
+keep it somewhere that survives the local logout, such as a short-lived
+cookie, and compare it when the browser returns. The fourth argument takes
+further parameters such as `logout_hint` or `ui_locales`.
+
 ### UserInfo Responses
 
 `getResourceOwner()` accepts both plain JSON userinfo responses and signed

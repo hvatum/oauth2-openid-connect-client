@@ -37,6 +37,9 @@ trait WellKnownConfigTrait
     {
         // Enforce HTTPS for security - prevents MITM attacks on configuration discovery
         $scheme = parse_url($wellKnownUrl, PHP_URL_SCHEME);
+        if ($scheme === false) {
+            throw new \InvalidArgumentException('Well-known configuration URL is not a valid URL');
+        }
         if ($scheme === null || strtolower($scheme) !== 'https') {
             throw new \InvalidArgumentException(
                 'Well-known configuration URL must use HTTPS to prevent man-in-the-middle attacks'
@@ -128,12 +131,26 @@ trait WellKnownConfigTrait
             'jwks_uri',
             'pushed_authorization_request_endpoint',
             'revocation_endpoint',
+            'end_session_endpoint',
         ];
 
         foreach ($endpointFields as $field) {
             if (isset($config[$field])) {
                 $this->assertHttpsUrl($field, $config[$field]);
             }
+        }
+
+        // RP-Initiated Logout 1.0 §2.1 requires https (checked above) and
+        // allows port, path and query. A fragment is not in that list, and
+        // logout parameters appended after one would never reach the OP.
+        if (isset($config['end_session_endpoint'])
+            && parse_url($config['end_session_endpoint'], PHP_URL_FRAGMENT) !== null
+        ) {
+            throw new IdentityProviderException(
+                'Invalid well-known configuration: end_session_endpoint must not contain a fragment',
+                0,
+                null
+            );
         }
 
         // OIDC Discovery §4.3: issuer in response must match expected issuer
@@ -168,6 +185,13 @@ trait WellKnownConfigTrait
         }
 
         $scheme = parse_url($value, PHP_URL_SCHEME);
+        if ($scheme === false) {
+            throw new IdentityProviderException(
+                sprintf('Invalid well-known configuration: %s is not a valid URL', $field),
+                0,
+                null
+            );
+        }
         if ($scheme === null || strtolower($scheme) !== 'https') {
             throw new IdentityProviderException(
                 sprintf('Invalid well-known configuration: %s must use https URL', $field),
