@@ -10,6 +10,13 @@ Releases before 0.4.0 predate this file; see the git history for those.
 
 ## [Unreleased]
 
+### Breaking
+
+- Discovery rejects an `end_session_endpoint` that is not an https URL
+  (RP-Initiated Logout 1.0 §2.1, as for the other endpoints) or that
+  contains a fragment, which §2.1 does not list and which would swallow the
+  logout parameters. A discovery document that loaded before can now fail.
+
 ### Added
 
 - `getEndSessionUrl()` builds the RP-initiated logout URL (OpenID Connect

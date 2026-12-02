@@ -562,6 +562,45 @@ final class OpenIDConnectProviderTest extends TestCase
         ], $history);
     }
 
+    public function testDiscoveryRejectsNonHttpsEndSessionEndpoint(): void
+    {
+        $this->expectException(\League\OAuth2\Client\Provider\Exception\IdentityProviderException::class);
+        $this->expectExceptionMessage('end_session_endpoint must use https URL');
+
+        $history = [];
+        TestHelper::basicProvider([
+            TestHelper::wellKnownResponse([
+                'end_session_endpoint' => 'http://idp.test/oauth2/logout',
+            ]),
+        ], $history);
+    }
+
+    public function testDiscoveryRejectsEndSessionEndpointWithFragment(): void
+    {
+        $this->expectException(\League\OAuth2\Client\Provider\Exception\IdentityProviderException::class);
+        $this->expectExceptionMessage('end_session_endpoint must not contain a fragment');
+
+        $history = [];
+        TestHelper::basicProvider([
+            TestHelper::wellKnownResponse([
+                'end_session_endpoint' => 'https://idp.test/oauth2/logout?p=1#f',
+            ]),
+        ], $history);
+    }
+
+    public function testDiscoveryRejectsEndSessionEndpointWithEmptyFragment(): void
+    {
+        $this->expectException(\League\OAuth2\Client\Provider\Exception\IdentityProviderException::class);
+        $this->expectExceptionMessage('end_session_endpoint must not contain a fragment');
+
+        $history = [];
+        TestHelper::basicProvider([
+            TestHelper::wellKnownResponse([
+                'end_session_endpoint' => 'https://idp.test/oauth2/logout#',
+            ]),
+        ], $history);
+    }
+
     public function testDiscoveryRejectsNonHttpsJwksUri(): void
     {
         $this->expectException(\League\OAuth2\Client\Provider\Exception\IdentityProviderException::class);
