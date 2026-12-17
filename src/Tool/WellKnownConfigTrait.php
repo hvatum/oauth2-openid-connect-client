@@ -25,16 +25,28 @@ trait WellKnownConfigTrait
      */
     protected ?CacheInterface $cache = null;
 
+    protected ?string $wellKnownUrl = null;
+
+    /**
+     * Whether the loaded configuration came from the cache, and so may be
+     * older than the provider's current metadata.
+     */
+    protected bool $wellKnownFromCache = false;
+
     /**
      * Load well-known configuration from endpoint
      *
      * @param string $wellKnownUrl
      * @param string $expectedIssuer Expected issuer for validation (OIDC Discovery §4.3)
+     * @param bool $forceRefresh Skip the cache and fetch from the provider
      * @throws IdentityProviderException
      * @throws \InvalidArgumentException
      */
-    protected function loadWellKnownConfiguration(string $wellKnownUrl, string $expectedIssuer): void
-    {
+    protected function loadWellKnownConfiguration(
+        string $wellKnownUrl,
+        string $expectedIssuer,
+        bool $forceRefresh = false
+    ): void {
         // Enforce HTTPS for security - prevents MITM attacks on configuration discovery
         $scheme = parse_url($wellKnownUrl, PHP_URL_SCHEME);
         if ($scheme === false) {
@@ -46,15 +58,9 @@ trait WellKnownConfigTrait
             );
         }
 
-        // Check PSR-16 cache
-        $cacheKey = 'wellknown_' . md5($wellKnownUrl);
-        if ($this->cache !== null) {
-            $cachedConfig = $this->cache->get($cacheKey);
-            if (is_array($cachedConfig)) {
-                $this->validateWellKnownConfig($cachedConfig, $expectedIssuer);
-                $this->setEndpointsFromConfig($cachedConfig);
-                return;
-            }
+        $this->wellKnownUrl = $wellKnownUrl;
+        if (!$forceRefresh && $this->applyCachedWellKnownConfiguration($expectedIssuer)) {
+            return;
         }
 
         // Fetch fresh configuration
@@ -82,12 +88,12 @@ trait WellKnownConfigTrait
             }
 
             $this->validateWellKnownConfig($config, $expectedIssuer);
-
-            // Cache the configuration
-            $this->cache?->set($cacheKey, $config, $this->wellKnownCacheTtl);
-
-            // Set endpoints
             $this->setEndpointsFromConfig($config);
+            $this->wellKnownFromCache = false;
+
+            // Cached only once fully applied, so a document this library
+            // refuses never replaces a good cached copy.
+            $this->cache?->set($this->wellKnownCacheKey($wellKnownUrl), $config, $this->wellKnownCacheTtl);
 
         } catch (IdentityProviderException $e) {
             throw $e;
@@ -98,6 +104,35 @@ trait WellKnownConfigTrait
                 null
             );
         }
+    }
+
+    /**
+     * Apply the cached configuration for the current well-known URL.
+     *
+     * @return bool False when nothing is cached
+     * @throws IdentityProviderException When the cached configuration is invalid
+     */
+    protected function applyCachedWellKnownConfiguration(string $expectedIssuer): bool
+    {
+        if ($this->cache === null || $this->wellKnownUrl === null) {
+            return false;
+        }
+
+        $cachedConfig = $this->cache->get($this->wellKnownCacheKey($this->wellKnownUrl));
+        if (!is_array($cachedConfig)) {
+            return false;
+        }
+
+        $this->validateWellKnownConfig($cachedConfig, $expectedIssuer);
+        $this->setEndpointsFromConfig($cachedConfig);
+        $this->wellKnownFromCache = true;
+
+        return true;
+    }
+
+    protected function wellKnownCacheKey(string $wellKnownUrl): string
+    {
+        return 'wellknown_' . md5($wellKnownUrl);
     }
 
     /**
@@ -208,6 +243,25 @@ trait WellKnownConfigTrait
      */
     protected function setEndpointsFromConfig(array $config): void
     {
+        // Resolve everything that can throw before assigning anything, so a
+        // refused document leaves the previous configuration intact.
+        $idTokenSigningAlgs = $this->getStringArrayMetadataOrDefault(
+            $config,
+            'id_token_signing_alg_values_supported',
+            ['RS256']
+        );
+        $userinfoSigningAlgs = $this->getNullableStringArrayMetadata($config, 'userinfo_signing_alg_values_supported');
+        $tokenEndpointAuthSigningAlgs = $this->getNullableStringArrayMetadata(
+            $config,
+            'token_endpoint_auth_signing_alg_values_supported'
+        );
+        $dpopSigningAlgs = $this->getNullableStringArrayMetadata($config, 'dpop_signing_alg_values_supported');
+        $tokenEndpointAuthMethods = $this->getNullableStringArrayMetadata(
+            $config,
+            'token_endpoint_auth_methods_supported'
+        );
+        $codeChallengeMethods = $this->getNullableStringArrayMetadata($config, 'code_challenge_methods_supported');
+
         $this->authorizationUrl = $config['authorization_endpoint'];
         $this->tokenUrl = $config['token_endpoint'];
         $this->userInfoUrl = $config['userinfo_endpoint'] ?? null;
@@ -217,33 +271,12 @@ trait WellKnownConfigTrait
         $this->revocationUrl = $config['revocation_endpoint'] ?? null;
         $this->endSessionUrl = $config['end_session_endpoint'] ?? null;
         $this->issuerResponseParameterSupported = !empty($config['authorization_response_iss_parameter_supported']);
-
-        // Algorithm and method metadata from discovery
-        $this->idTokenSigningAlgValuesSupported = $this->getStringArrayMetadataOrDefault(
-            $config,
-            'id_token_signing_alg_values_supported',
-            ['RS256']
-        );
-        $this->userinfoSigningAlgValuesSupported = $this->getNullableStringArrayMetadata(
-            $config,
-            'userinfo_signing_alg_values_supported'
-        );
-        $this->tokenEndpointAuthSigningAlgValuesSupported = $this->getNullableStringArrayMetadata(
-            $config,
-            'token_endpoint_auth_signing_alg_values_supported'
-        );
-        $this->dpopSigningAlgValuesSupported = $this->getNullableStringArrayMetadata(
-            $config,
-            'dpop_signing_alg_values_supported'
-        );
-        $this->tokenEndpointAuthMethodsSupported = $this->getNullableStringArrayMetadata(
-            $config,
-            'token_endpoint_auth_methods_supported'
-        );
-        $this->codeChallengeMethodsSupported = $this->getNullableStringArrayMetadata(
-            $config,
-            'code_challenge_methods_supported'
-        );
+        $this->idTokenSigningAlgValuesSupported = $idTokenSigningAlgs;
+        $this->userinfoSigningAlgValuesSupported = $userinfoSigningAlgs;
+        $this->tokenEndpointAuthSigningAlgValuesSupported = $tokenEndpointAuthSigningAlgs;
+        $this->dpopSigningAlgValuesSupported = $dpopSigningAlgs;
+        $this->tokenEndpointAuthMethodsSupported = $tokenEndpointAuthMethods;
+        $this->codeChallengeMethodsSupported = $codeChallengeMethods;
         $this->requirePushedAuthorizationRequests = !empty($config['require_pushed_authorization_requests']);
     }
 

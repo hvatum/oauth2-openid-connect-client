@@ -8,6 +8,35 @@ While the major version is 0, breaking changes are released in minor versions.
 
 Releases before 0.4.0 predate this file; see the git history for those.
 
+## [Unreleased]
+
+### Changed
+
+- `loadWellKnownConfiguration()` takes a third parameter, `bool
+  $forceRefresh = false`. A subclass that overrides it must add the
+  parameter.
+
+### Fixed
+
+- An ID token or signed userinfo response whose `alg` is missing from the
+  cached discovery document now triggers a discovery refetch before it is
+  rejected, so a provider changing its signing algorithm no longer breaks
+  logins until the cache expires. The JWKS is fetched again with it, in
+  case the provider kept the key and changed only its `alg`. The refetch
+  happens only when the document came from the cache and the library can
+  verify the `alg`. It is rate-limited to one per
+  `WELL_KNOWN_FORCED_REFRESH_COOLDOWN` (60 s) per cache, so per node with
+  the default filesystem cache; requests arriving at the same instant may
+  each refetch once. Inside that window a request reloads the copy another
+  request has just refetched. No refetch happens when the cache cannot
+  store the rate-limit marker, and cache backend errors during the refresh
+  reject the token as before. The allowed algorithms still come only from
+  discovery.
+- A discovery document with malformed metadata, such as an algorithm list
+  that is not an array of strings, is no longer cached and no longer
+  leaves the provider partly updated. It used to be cached before it was
+  checked, so every later request failed until the cache expired.
+
 ## [0.7.1] - 2026-12-02
 
 ### Fixed

@@ -104,6 +104,13 @@ class OpenIDConnectProvider extends AbstractProvider
     public const JWKS_FORCED_REFRESH_COOLDOWN = 60;
 
     /**
+     * Minimum seconds between discovery refetches triggered by a token
+     * signed with an algorithm the cached metadata does not list. Anyone
+     * can present such a token, so it must not become a fetch per token.
+     */
+    public const WELL_KNOWN_FORCED_REFRESH_COOLDOWN = 60;
+
+    /**
      * Protocol artifacts with no consumer meaning; never reach the
      * resource owner.
      */
@@ -1092,7 +1099,7 @@ class OpenIDConnectProvider extends AbstractProvider
     {
         $claims = $this->verifyJwsAgainstProviderKeys(
             trim($jwt),
-            $this->getUserinfoSigningAlgValuesSupported(),
+            fn (): array => $this->getUserinfoSigningAlgValuesSupported(),
             'UserInfo response'
         );
 
@@ -1683,7 +1690,7 @@ class OpenIDConnectProvider extends AbstractProvider
 
         $decoded = $this->verifyJwsAgainstProviderKeys(
             $idToken,
-            $this->idTokenSigningAlgValuesSupported,
+            fn (): array => $this->idTokenSigningAlgValuesSupported,
             'ID token'
         );
 
@@ -1713,12 +1720,13 @@ class OpenIDConnectProvider extends AbstractProvider
      * differ per JWT type (ID token vs userinfo response), so callers apply
      * their own ClaimCheckerManager to the returned claims.
      *
-     * @param array<string> $serverAlgorithms Algorithms the server advertises for this JWT type
+     * @param \Closure(): array<string> $serverAlgorithms Reads the algorithms the server advertises
+     *        for this JWT type; read again after a discovery refetch
      * @param string $label Human-readable JWT type used in error messages ('ID token', 'UserInfo response')
      * @return array<string,mixed> Decoded claims
      * @throws IdentityProviderException
      */
-    private function verifyJwsAgainstProviderKeys(string $jwt, array $serverAlgorithms, string $label): array
+    private function verifyJwsAgainstProviderKeys(string $jwt, \Closure $serverAlgorithms, string $label): array
     {
         if ($this->jwksUrl === null) {
             throw new IdentityProviderException("JWKS URL not available for {$label} validation", 0, null);
@@ -1758,22 +1766,37 @@ class OpenIDConnectProvider extends AbstractProvider
         ];
 
         // Intersect with what the server advertises (from discovery)
-        $allowedAlgorithms = array_values(array_intersect(
-            $librarySupported,
-            $serverAlgorithms
-        ));
+        $allowedAlgorithms = array_values(array_intersect($librarySupported, $serverAlgorithms()));
+
+        $tokenAlg = $header['alg'] ?? null;
+
+        // A cached discovery document can predate the provider switching
+        // algorithm. The allow-list still comes only from the issuer's own
+        // metadata, so a token can prompt a refetch but never widen the list.
+        $discoveryRefetched = false;
+        if (is_string($tokenAlg)
+            && in_array($tokenAlg, $librarySupported, true)
+            && !in_array($tokenAlg, $allowedAlgorithms, true)
+        ) {
+            $refresh = $this->refreshCachedDiscovery($label, $tokenAlg);
+            if ($refresh !== null) {
+                $allowedAlgorithms = array_values(array_intersect($librarySupported, $serverAlgorithms()));
+                $discoveryRefetched = $refresh === 'fetched';
+            }
+            if ($this->jwksUrl === null) {
+                throw new IdentityProviderException("JWKS URL not available for {$label} validation", 0, null);
+            }
+        }
 
         if (empty($allowedAlgorithms)) {
             throw new IdentityProviderException(
                 "No mutually supported {$label} signing algorithms. "
-                . 'Server supports: ' . implode(', ', $serverAlgorithms)
+                . 'Server supports: ' . implode(', ', $serverAlgorithms())
                 . '. Library supports: ' . implode(', ', $librarySupported),
                 0,
                 null
             );
         }
-
-        $tokenAlg = $header['alg'] ?? null;
 
         if (!is_string($tokenAlg) || !in_array($tokenAlg, $allowedAlgorithms, true)) {
             $this->logger->warning("{$label} uses disallowed algorithm", [
@@ -1789,10 +1812,16 @@ class OpenIDConnectProvider extends AbstractProvider
 
         try {
             $jwsVerifier = $this->jwsVerifierFor($allowedAlgorithms);
-            $jwks = $this->getJwks();
+            // A provider changing algorithm may keep its kid and only relabel
+            // the key, which a cached JWKS would not show. This fetch is
+            // bounded by the discovery refetch cooldown.
+            $jwks = $this->getJwks($discoveryRefetched);
             $jwkSet = $this->jwkSetFor($jwks);
 
             if (!$jwsVerifier->verifyWithKeySet($jws, $jwkSet, 0)) {
+                if ($discoveryRefetched) {
+                    throw new \RuntimeException('Signature verification failed');
+                }
                 // Retry once with fresh JWKS in case the key set rotated
                 // recently. A kid missing from the current set is the
                 // rotation signal and always refreshes; retries for a kid
@@ -1905,6 +1934,51 @@ class OpenIDConnectProvider extends AbstractProvider
 
         $this->cache->set($cacheKey, time(), static::JWKS_FORCED_REFRESH_COOLDOWN);
         return true;
+    }
+
+    /**
+     * Bring discovery metadata loaded from the cache up to date.
+     *
+     * Refetches from the provider at most once per
+     * WELL_KNOWN_FORCED_REFRESH_COOLDOWN across requests sharing the cache.
+     * Inside the cooldown another request has just refetched, so the cached
+     * copy is reloaded instead: a request that started before that refetch
+     * would otherwise keep its stale copy.
+     *
+     * Every failure, including one from the cache backend, returns null so
+     * the caller rejects the token as it would have without the refresh.
+     *
+     * @return 'fetched'|'reloaded'|null What was loaded, null for nothing
+     */
+    private function refreshCachedDiscovery(string $label, string $tokenAlg): ?string
+    {
+        if (!$this->wellKnownFromCache || $this->wellKnownUrl === null || $this->cache === null) {
+            return null;
+        }
+
+        try {
+            $cacheKey = 'wellknown_forced_refresh_' . md5($this->wellKnownUrl);
+            $last = $this->cache->get($cacheKey);
+            if (is_int($last) && time() - $last < static::WELL_KNOWN_FORCED_REFRESH_COOLDOWN) {
+                return $this->applyCachedWellKnownConfiguration($this->expectedIssuer) ? 'reloaded' : null;
+            }
+
+            // Without a stored marker the cooldown cannot hold, and every
+            // forged token would cost a fetch.
+            if (!$this->cache->set($cacheKey, time(), static::WELL_KNOWN_FORCED_REFRESH_COOLDOWN)) {
+                return null;
+            }
+
+            $this->logger->info("{$label} algorithm not in cached discovery metadata; refetching", [
+                'algorithm' => $tokenAlg,
+            ]);
+            $this->loadWellKnownConfiguration($this->wellKnownUrl, $this->expectedIssuer, true);
+
+            return 'fetched';
+        } catch (\Throwable $e) {
+            $this->logger->warning('Discovery refresh failed', ['reason' => $e->getMessage()]);
+            return null;
+        }
     }
 
     /**

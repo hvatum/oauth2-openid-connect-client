@@ -6,7 +6,10 @@ namespace Hvatum\OpenIDConnect\Client\Test\Provider;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Hvatum\OpenIDConnect\Client\Test\NoRefetchCooldownTestProvider;
+use Hvatum\OpenIDConnect\Client\Test\ScriptedCache;
 use Hvatum\OpenIDConnect\Client\Test\TestHelper;
+use Hvatum\OpenIDConnect\Client\Test\TestProvider;
 
 final class IdTokenValidationTest extends TestCase
 {
@@ -815,5 +818,349 @@ final class IdTokenValidationTest extends TestCase
         $this->expectException(\League\OAuth2\Client\Provider\Exception\IdentityProviderException::class);
         $this->expectExceptionMessage("Invalid ID token algorithm: 'ES256'");
         $provider->validateIdToken($idToken);
+    }
+
+    // ── stale cached discovery ──
+    //
+    // Each test that expects no refetch queues a discovery response that
+    // would make the token valid, so a refetch that should not happen fails
+    // the test instead of failing silently on an empty mock queue.
+
+    private const STALE_CACHE_PREFIX = '/oauth2-oidc-stale-';
+
+    /** @var list<string> */
+    private array $cacheDirs = [];
+
+    protected function tearDown(): void
+    {
+        foreach ($this->cacheDirs as $dir) {
+            array_map('unlink', glob($dir . '/*') ?: []);
+            @rmdir($dir);
+        }
+        $this->cacheDirs = [];
+    }
+
+    /**
+     * A cache directory holding a discovery document that lists only
+     * RS256, as a node holds it from before the provider changed algorithm.
+     */
+    private function staleCacheDir(): string
+    {
+        $cacheDir = sys_get_temp_dir() . self::STALE_CACHE_PREFIX . uniqid();
+        $this->cacheDirs[] = $cacheDir;
+
+        $history = [];
+        TestHelper::basicProvider([
+            TestHelper::wellKnownResponse(['id_token_signing_alg_values_supported' => ['RS256']]),
+        ], $history, ['cacheDir' => $cacheDir]);
+
+        return $cacheDir;
+    }
+
+    private static function es256Discovery(array $overrides = []): \GuzzleHttp\Psr7\Response
+    {
+        return TestHelper::wellKnownResponse(array_merge(
+            ['id_token_signing_alg_values_supported' => ['ES256']],
+            $overrides
+        ));
+    }
+
+    private function es256IdToken(string $private, string $kid): string
+    {
+        return TestHelper::signIdToken([
+            'iss' => 'https://idp.test',
+            'sub' => 'user-1',
+            'aud' => 'client-123',
+            'exp' => time() + 3600,
+            'iat' => time(),
+        ], $private, $kid);
+    }
+
+    private function providerWithCache(array $responses, array &$history, \Psr\SimpleCache\CacheInterface $cache): TestProvider
+    {
+        return new TestProvider([
+            'clientId' => 'client-123',
+            'clientSecret' => 'secret',
+            'redirectUri' => 'https://app.example/callback',
+            'issuer' => 'https://idp.test',
+        ], [
+            'httpClient' => TestHelper::httpClient($responses, $history),
+            'requestFactory' => new \League\OAuth2\Client\Tool\RequestFactory(),
+            'cache' => $cache,
+        ]);
+    }
+
+    private static function assertRejectsAlg(TestProvider $provider, string $idToken, string $alg): void
+    {
+        try {
+            $provider->validateIdToken($idToken);
+            self::fail("Expected the {$alg} token to be rejected");
+        } catch (\League\OAuth2\Client\Provider\Exception\IdentityProviderException $e) {
+            self::assertStringContainsString("Invalid ID token algorithm: '{$alg}'", $e->getMessage());
+        }
+    }
+
+    private static function path(array $entry): string
+    {
+        return $entry['request']->getUri()->getPath();
+    }
+
+    public function testRefetchesCachedDiscoveryWhenAlgNotListed(): void
+    {
+        $cacheDir = $this->staleCacheDir();
+        [$private, , $jwk] = TestHelper::generateEcKeyPair();
+        $idToken = $this->es256IdToken($private, $jwk['kid']);
+
+        $history = [];
+        $provider = TestHelper::basicProvider([
+            self::es256Discovery(),
+            TestHelper::jwksResponse($jwk),
+        ], $history, ['cacheDir' => $cacheDir]);
+
+        self::assertSame('user-1', $provider->validateIdToken($idToken)['sub']);
+        self::assertSame(
+            ['/.well-known/openid-configuration', '/oauth2/jwks'],
+            array_map(self::path(...), $history)
+        );
+
+        // The fresh document was written back: the next request needs no fetch.
+        $next = [];
+        $provider = TestHelper::basicProvider([], $next, ['cacheDir' => $cacheDir]);
+        self::assertSame('user-1', $provider->validateIdToken($idToken)['sub']);
+        self::assertCount(0, $next);
+    }
+
+    public function testRejectsWhenRefetchedDiscoveryStillOmitsAlg(): void
+    {
+        $cacheDir = $this->staleCacheDir();
+        [$private, , $jwk] = TestHelper::generateEcKeyPair();
+
+        $history = [];
+        $provider = TestHelper::basicProvider([
+            TestHelper::wellKnownResponse(['id_token_signing_alg_values_supported' => ['RS256']]),
+            TestHelper::jwksResponse($jwk),
+        ], $history, ['cacheDir' => $cacheDir]);
+
+        self::assertRejectsAlg($provider, $this->es256IdToken($private, $jwk['kid']), 'ES256');
+        self::assertCount(1, $history);
+    }
+
+    public function testDiscoveryFetchedFreshIsNotRefetched(): void
+    {
+        [$private, , $jwk] = TestHelper::generateEcKeyPair();
+
+        $history = [];
+        $provider = TestHelper::basicProvider([
+            TestHelper::wellKnownResponse(['id_token_signing_alg_values_supported' => ['RS256']]),
+            self::es256Discovery(),
+            TestHelper::jwksResponse($jwk),
+        ], $history, ['cacheDir' => $this->cacheDirs[] = sys_get_temp_dir() . self::STALE_CACHE_PREFIX . uniqid()]);
+
+        self::assertRejectsAlg($provider, $this->es256IdToken($private, $jwk['kid']), 'ES256');
+        self::assertCount(1, $history);
+    }
+
+    public function testOneProviderRefetchesOnlyOnceEvenWithoutCooldown(): void
+    {
+        $cacheDir = $this->staleCacheDir();
+        [$private, , $jwk] = TestHelper::generateEcKeyPair();
+        $idToken = $this->es256IdToken($private, $jwk['kid']);
+
+        $history = [];
+        $provider = TestHelper::basicProvider([
+            TestHelper::wellKnownResponse(['id_token_signing_alg_values_supported' => ['RS256']]),
+            self::es256Discovery(),
+            TestHelper::jwksResponse($jwk),
+        ], $history, ['cacheDir' => $cacheDir], NoRefetchCooldownTestProvider::class);
+
+        self::assertRejectsAlg($provider, $idToken, 'ES256');
+        self::assertRejectsAlg($provider, $idToken, 'ES256');
+        self::assertCount(1, $history);
+    }
+
+    public function testDiscoveryRefetchIsRateLimitedAcrossRequests(): void
+    {
+        $cacheDir = $this->staleCacheDir();
+        [$private, , $jwk] = TestHelper::generateEcKeyPair();
+        $idToken = $this->es256IdToken($private, $jwk['kid']);
+
+        $first = [];
+        $provider = TestHelper::basicProvider([
+            TestHelper::wellKnownResponse(['id_token_signing_alg_values_supported' => ['RS256']]),
+        ], $first, ['cacheDir' => $cacheDir]);
+        self::assertRejectsAlg($provider, $idToken, 'ES256');
+        self::assertCount(1, $first);
+
+        $second = [];
+        $provider = TestHelper::basicProvider([
+            self::es256Discovery(),
+            TestHelper::jwksResponse($jwk),
+        ], $second, ['cacheDir' => $cacheDir]);
+        self::assertRejectsAlg($provider, $idToken, 'ES256');
+        self::assertCount(0, $second);
+    }
+
+    public function testRequestInFlightPicksUpDiscoveryRefetchedByAnother(): void
+    {
+        $cacheDir = $this->staleCacheDir();
+        [$private, , $jwk] = TestHelper::generateEcKeyPair();
+        $idToken = $this->es256IdToken($private, $jwk['kid']);
+
+        // Constructed from the stale copy before the other request refetches.
+        $inFlight = [];
+        $slow = TestHelper::basicProvider([
+            self::es256Discovery(),
+            TestHelper::jwksResponse($jwk),
+        ], $inFlight, ['cacheDir' => $cacheDir]);
+
+        $other = [];
+        $fast = TestHelper::basicProvider([
+            self::es256Discovery(),
+            TestHelper::jwksResponse($jwk),
+        ], $other, ['cacheDir' => $cacheDir]);
+        self::assertSame('user-1', $fast->validateIdToken($idToken)['sub']);
+
+        self::assertSame('user-1', $slow->validateIdToken($idToken)['sub']);
+        self::assertCount(0, $inFlight);
+    }
+
+    public function testUnverifiableAlgNeverTriggersRefetch(): void
+    {
+        $cacheDir = $this->staleCacheDir();
+
+        $history = [];
+        $provider = TestHelper::basicProvider([
+            TestHelper::wellKnownResponse(['id_token_signing_alg_values_supported' => ['RS256', 'HS256']]),
+        ], $history, ['cacheDir' => $cacheDir]);
+        $idToken = TestHelper::buildRawJwt(['alg' => 'HS256', 'typ' => 'JWT'], [
+            'iss' => 'https://idp.test',
+            'sub' => 'user-1',
+            'aud' => 'client-123',
+            'exp' => time() + 3600,
+            'iat' => time(),
+        ]);
+
+        self::assertRejectsAlg($provider, $idToken, 'HS256');
+        self::assertCount(0, $history);
+    }
+
+    public function testFailedRefetchKeepsStateAndStillCountsTowardsCooldown(): void
+    {
+        $cacheDir = $this->staleCacheDir();
+        [$private, , $jwk] = TestHelper::generateEcKeyPair();
+        $idToken = $this->es256IdToken($private, $jwk['kid']);
+
+        $history = [];
+        $provider = TestHelper::basicProvider([
+            new \GuzzleHttp\Psr7\Response(500),
+        ], $history, ['cacheDir' => $cacheDir]);
+        self::assertRejectsAlg($provider, $idToken, 'ES256');
+        self::assertCount(1, $history);
+
+        $next = [];
+        $provider = TestHelper::basicProvider([
+            self::es256Discovery(),
+            TestHelper::jwksResponse($jwk),
+        ], $next, ['cacheDir' => $cacheDir]);
+        self::assertRejectsAlg($provider, $idToken, 'ES256');
+        self::assertCount(0, $next);
+    }
+
+    public function testRefusedRefetchedDocumentChangesNothingAndIsNotCached(): void
+    {
+        $cacheDir = $this->staleCacheDir();
+        [$private, , $jwk] = TestHelper::generateEcKeyPair();
+
+        $history = [];
+        $provider = TestHelper::basicProvider([
+            self::es256Discovery([
+                'token_endpoint' => 'https://idp.test/oauth2/new-token',
+                'userinfo_signing_alg_values_supported' => 'ES256',
+            ]),
+        ], $history, ['cacheDir' => $cacheDir]);
+
+        self::assertRejectsAlg($provider, $this->es256IdToken($private, $jwk['kid']), 'ES256');
+        self::assertCount(1, $history);
+        self::assertSame('https://idp.test/oauth2/token', $provider->getBaseAccessTokenUrl([]));
+
+        // The stale but valid copy is still what the next request loads.
+        $next = [];
+        $provider = TestHelper::basicProvider([], $next, ['cacheDir' => $cacheDir]);
+        self::assertSame('https://idp.test/oauth2/token', $provider->getBaseAccessTokenUrl([]));
+    }
+
+    public function testJwksIsRefetchedAfterDiscoveryRefetch(): void
+    {
+        $cacheDir = $this->staleCacheDir();
+        [$private, , $jwk] = TestHelper::generateEcKeyPair();
+
+        // Same kid as the live key, still labelled with the old algorithm,
+        // and the JWKS refresh cooldown already used up.
+        $jwksUrl = 'https://idp.test/oauth2/jwks';
+        $cache = new \Hvatum\OpenIDConnect\Client\Cache\FilesystemCache($cacheDir);
+        $cache->set('jwks_' . md5($jwksUrl), ['keys' => [['alg' => 'RS256'] + $jwk]], 3600);
+        $cache->set('jwks_forced_refresh_' . md5($jwksUrl), time(), 60);
+
+        $history = [];
+        $provider = TestHelper::basicProvider([
+            self::es256Discovery(),
+            TestHelper::jwksResponse($jwk),
+        ], $history, ['cacheDir' => $cacheDir]);
+
+        self::assertSame('user-1', $provider->validateIdToken($this->es256IdToken($private, $jwk['kid']))['sub']);
+        self::assertCount(2, $history);
+    }
+
+    public function testRefetchedDiscoveryWithoutJwksUriFailsClearly(): void
+    {
+        $cacheDir = $this->staleCacheDir();
+        [$private, , $jwk] = TestHelper::generateEcKeyPair();
+
+        $history = [];
+        $provider = TestHelper::basicProvider([
+            self::es256Discovery(['jwks_uri' => null]),
+        ], $history, ['cacheDir' => $cacheDir]);
+
+        $this->expectException(\League\OAuth2\Client\Provider\Exception\IdentityProviderException::class);
+        $this->expectExceptionMessage('JWKS URL not available for ID token validation');
+        $provider->validateIdToken($this->es256IdToken($private, $jwk['kid']));
+    }
+
+    public function testNoRefetchWhenCooldownMarkerCannotBeStored(): void
+    {
+        $cacheDir = $this->staleCacheDir();
+        [$private, , $jwk] = TestHelper::generateEcKeyPair();
+        $cache = new ScriptedCache(
+            new \Hvatum\OpenIDConnect\Client\Cache\FilesystemCache($cacheDir),
+            failWrites: true
+        );
+
+        $history = [];
+        $provider = $this->providerWithCache([
+            self::es256Discovery(),
+            TestHelper::jwksResponse($jwk),
+        ], $history, $cache);
+
+        self::assertRejectsAlg($provider, $this->es256IdToken($private, $jwk['kid']), 'ES256');
+        self::assertCount(0, $history);
+    }
+
+    public function testCacheBackendErrorDuringRefreshRejectsAsUsual(): void
+    {
+        $cacheDir = $this->staleCacheDir();
+        [$private, , $jwk] = TestHelper::generateEcKeyPair();
+        $cache = new ScriptedCache(
+            new \Hvatum\OpenIDConnect\Client\Cache\FilesystemCache($cacheDir),
+            throwForPrefix: 'wellknown_forced_refresh_'
+        );
+
+        $history = [];
+        $provider = $this->providerWithCache([
+            self::es256Discovery(),
+            TestHelper::jwksResponse($jwk),
+        ], $history, $cache);
+
+        self::assertRejectsAlg($provider, $this->es256IdToken($private, $jwk['kid']), 'ES256');
+        self::assertCount(0, $history);
     }
 }

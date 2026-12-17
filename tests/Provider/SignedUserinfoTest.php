@@ -716,4 +716,36 @@ final class SignedUserinfoTest extends TestCase
             TestHelper::wellKnownResponse(['userinfo_signing_alg_values_supported' => 'RS256']),
         ], $history);
     }
+
+    public function testSignedUserinfoRefetchesStaleCachedDiscovery(): void
+    {
+        [$private, , $jwk] = TestHelper::generateEcKeyPair();
+        $cacheDir = sys_get_temp_dir() . '/oauth2-oidc-stale-userinfo-' . uniqid();
+
+        try {
+            $seed = [];
+            TestHelper::basicProvider([
+                TestHelper::wellKnownResponse([
+                    'id_token_signing_alg_values_supported' => ['RS256'],
+                    'userinfo_signing_alg_values_supported' => ['RS256'],
+                ]),
+            ], $seed, ['cacheDir' => $cacheDir]);
+
+            $history = [];
+            $provider = TestHelper::basicProvider([
+                TestHelper::tokenResponse(),
+                TestHelper::signedUserinfoResponse($this->userinfoClaims(), $private, $jwk['kid']),
+                TestHelper::wellKnownResponse(['userinfo_signing_alg_values_supported' => ['ES256']]),
+                TestHelper::jwksResponse($jwk),
+            ], $history, ['cacheDir' => $cacheDir]);
+
+            $owner = $provider->getResourceOwner($provider->getAccessToken('client_credentials'));
+
+            self::assertSame('user-123', $owner->getId());
+            self::assertSame('/.well-known/openid-configuration', $history[2]['request']->getUri()->getPath());
+        } finally {
+            array_map('unlink', glob($cacheDir . '/*') ?: []);
+            @rmdir($cacheDir);
+        }
+    }
 }
