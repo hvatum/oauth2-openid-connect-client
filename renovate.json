@@ -3,5 +3,6 @@
   "extends": [
     "config:recommended"
   ],
-  "osvVulnerabilityAlerts": true
+  "osvVulnerabilityAlerts": true,
+  "dependencyDashboardOSVVulnerabilitySummary": "unresolved"
 }
