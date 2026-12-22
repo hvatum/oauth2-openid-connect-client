@@ -153,6 +153,20 @@ An empty string is treated as unset, so an unset env var bound to `''` falls
 back to a configured `privateKeyPath` rather than silently disabling client
 assertion.
 
+### Resource indicators (RFC 8707)
+
+Pass a single absolute URI or a non-empty list of URIs. The client repeats
+the `resource` parameter for each entry in an authorization URL, pushed
+authorization request or token request. Use only resources allowed by
+the authorization server.
+
+```php
+$authUrl = $provider->getAuthorizationUrl([
+    'scope' => ['openid', 'read'],
+    'resource' => ['https://one.example/api', 'https://two.example/api'],
+]);
+```
+
 ### DPoP Token Binding (RFC 9449)
 
 Bind access tokens to a cryptographic key pair to prevent token theft:
@@ -394,6 +408,7 @@ class MyProvider extends OpenIDConnectProvider
 | [RFC 7523](https://datatracker.ietf.org/doc/html/rfc7523) | JWT Bearer Client Authentication | Supported |
 | [RFC 7636](https://datatracker.ietf.org/doc/html/rfc7636) | PKCE (S256) | Supported |
 | [RFC 7638](https://datatracker.ietf.org/doc/html/rfc7638) | JWK Thumbprint | Supported |
+| [RFC 8707](https://datatracker.ietf.org/doc/html/rfc8707) | Resource Indicators | Repeated request parameters |
 | [RFC 9126](https://datatracker.ietf.org/doc/html/rfc9126) | Pushed Authorization Requests (PAR) | Supported |
 | [RFC 9207](https://datatracker.ietf.org/doc/html/rfc9207) | Authorization Server Issuer Identification | Supported |
 | [RFC 9396](https://datatracker.ietf.org/doc/html/rfc9396) | Rich Authorization Requests | Supported |

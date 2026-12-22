@@ -39,6 +39,7 @@ use Psr\Log\NullLogger;
 use Hvatum\OpenIDConnect\Client\OptionProvider\OpenIDConnectOptionProvider;
 use Hvatum\OpenIDConnect\Client\Tool\ClientAssertionTrait;
 use Hvatum\OpenIDConnect\Client\Tool\DPopTrait;
+use Hvatum\OpenIDConnect\Client\Tool\ResourceIndicators;
 use Hvatum\OpenIDConnect\Client\Tool\PARTrait;
 use Hvatum\OpenIDConnect\Client\Tool\WellKnownConfigTrait;
 use Hvatum\OpenIDConnect\Client\Cache\FilesystemCache;
@@ -729,6 +730,12 @@ class OpenIDConnectProvider extends AbstractProvider
     protected function getClientAssertionAudience(): string
     {
         return $this->issuerUrl;
+    }
+
+    /** Apply RFC 8707 to both the authorization URL and the token request. */
+    protected function buildQueryString(array $params)
+    {
+        return ResourceIndicators::encode($params, parent::buildQueryString(...));
     }
 
     /**

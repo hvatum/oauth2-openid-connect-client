@@ -17,6 +17,8 @@ Releases before 0.4.0 predate this file; see the git history for those.
   when the options are omitted.
 - Opt-in RSA-PSS proofs with `dpopAlgorithm` (PS256, PS384 or PS512).
   ES256 remains the default.
+- Lists of resource indicators are encoded as repeated `resource`
+  parameters in authorization, PAR and token requests (RFC 8707).
 
 ### Changed
 
