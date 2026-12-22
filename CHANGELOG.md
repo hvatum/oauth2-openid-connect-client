@@ -25,6 +25,10 @@ Releases before 0.4.0 predate this file; see the git history for those.
 - DPoP headers include only the public key parameters. Explicit public
   keys must match the private key, and JWK algorithms must match the
   selected proof algorithm.
+- RSA signing keys must be at least 2048 bits. Invalid JSON payloads
+  stop proof and assertion creation instead of proceeding to signing.
+- Mark key parsing inputs and provider options as sensitive in PHP stack
+  traces. Resource lists reject relative identifiers and fragments.
 
 ## [0.7.2] - 2026-12-17
 

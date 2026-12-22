@@ -163,7 +163,7 @@ trait DPopTrait
             $payloadData['ath'] = $this->calculateAccessTokenHash($accessToken);
         }
 
-        $payload = json_encode($payloadData, JSON_UNESCAPED_SLASHES);
+        $payload = json_encode($payloadData, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
 
         // Build DPoP proof header
         $header = [
@@ -258,7 +258,7 @@ trait DPopTrait
         return $this->dpopPublicKeyJwk = array_intersect_key($jwk->all(), array_flip($fields));
     }
 
-    private function validateDPopKey(JWK $jwk): void
+    private function validateDPopKey(#[\SensitiveParameter] JWK $jwk): void
     {
         if ($jwk->has('alg') && $jwk->get('alg') !== $this->dpopAlgorithm) {
             throw new \RuntimeException('dpopAlgorithm conflicts with the JWK alg');
@@ -273,11 +273,7 @@ trait DPopTrait
         if ($jwk->get('kty') !== 'RSA') {
             throw new \RuntimeException('RSA-PSS DPoP requires an RSA key');
         }
-        // RFC 7518 §3.5: RSA modulus must be at least 2048 bits.
-        $n = ltrim(Base64UrlSafe::decode($jwk->get('n')), "\x00");
-        if (strlen($n) < 256 || (strlen($n) === 256 && ord($n[0]) < 128)) {
-            throw new \RuntimeException('RSA-PSS DPoP requires an RSA key of at least 2048 bits');
-        }
+        SigningKeyPolicy::requireRsaSize($jwk);
     }
 
     /**

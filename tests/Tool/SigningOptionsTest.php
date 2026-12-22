@@ -119,6 +119,28 @@ final class SigningOptionsTest extends TestCase
         TestHelper::basicProvider([], $history, [$option => $value]);
     }
 
+    public function testShortRsaModulusRejectedForClientAuthentication(): void
+    {
+        $history = [];
+        $provider = TestHelper::basicProvider([TestHelper::wellKnownResponse()], $history, [
+            'privateKey' => json_encode([
+                'kty' => 'RSA', 'kid' => 'short', 'alg' => 'PS256', 'e' => 'AQAB',
+                'n' => TestHelper::base64UrlEncode("\x7f" . str_repeat("\xff", 255)),
+            ]),
+        ]);
+        $this->expectExceptionMessage('at least 2048 bits');
+        $provider->debugAccessTokenRequestFromGrant('client_credentials');
+    }
+
+    public function testInvalidNonceEncodingStopsProofCreation(): void
+    {
+        $history = [];
+        $provider = TestHelper::fullProvider([TestHelper::wellKnownResponse()], $history);
+        $provider->setDPopNonce("\xff");
+        $this->expectException(\JsonException::class);
+        $provider->debugAccessTokenRequestFromGrant('client_credentials');
+    }
+
     public function testJwkAlgorithmCannotBeOverridden(): void
     {
         $history = [];

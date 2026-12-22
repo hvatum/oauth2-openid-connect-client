@@ -289,7 +289,7 @@ class OpenIDConnectProvider extends AbstractProvider
      * @param array $options Provider configuration options
      * @param array $collaborators Optional collaborators (httpClient, requestFactory, logger, cache)
      */
-    public function __construct(array $options = [], array $collaborators = [])
+    public function __construct(#[\SensitiveParameter] array $options = [], array $collaborators = [])
     {
         if (empty($options['issuer'])) {
             throw new \InvalidArgumentException('issuer is required for OpenID Connect discovery');
@@ -439,7 +439,7 @@ class OpenIDConnectProvider extends AbstractProvider
      * @return string|null Raw key content, or null if neither option is set
      */
     private static function resolveKeyMaterialOption(
-        array $options,
+        #[\SensitiveParameter] array $options,
         string $rawOption,
         string $pathOption
     ): ?string {
@@ -495,7 +495,7 @@ class OpenIDConnectProvider extends AbstractProvider
      *
      * @param array<string,mixed> $options
      */
-    private static function extractStringOption(array $options, string $key): ?string
+    private static function extractStringOption(#[\SensitiveParameter] array $options, string $key): ?string
     {
         if (!array_key_exists($key, $options)) {
             return null;
@@ -544,7 +544,7 @@ class OpenIDConnectProvider extends AbstractProvider
      *
      * @param array<string,mixed> $options
      */
-    protected function resolveCacheTtlOption(array $options, string $optionName, int $default): int
+    protected function resolveCacheTtlOption(#[\SensitiveParameter] array $options, string $optionName, int $default): int
     {
         if (!array_key_exists($optionName, $options)) {
             return $default;
@@ -560,7 +560,7 @@ class OpenIDConnectProvider extends AbstractProvider
         return $value;
     }
 
-    protected function resolveBoolOption(array $options, string $optionName, bool $default): bool
+    protected function resolveBoolOption(#[\SensitiveParameter] array $options, string $optionName, bool $default): bool
     {
         if (!array_key_exists($optionName, $options)) {
             return $default;
@@ -582,7 +582,7 @@ class OpenIDConnectProvider extends AbstractProvider
      * @param array<string> $default
      * @return array<string>
      */
-    protected function resolveStringListOption(array $options, string $optionName, array $default): array
+    protected function resolveStringListOption(#[\SensitiveParameter] array $options, string $optionName, array $default): array
     {
         if (!array_key_exists($optionName, $options)) {
             return $default;

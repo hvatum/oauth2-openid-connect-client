@@ -13,7 +13,7 @@ final class ResourceIndicators
      *
      * @param callable(array): string $encode
      */
-    public static function encode(array $params, callable $encode): string
+    public static function encode(#[\SensitiveParameter] array $params, callable $encode): string
     {
         $resources = $params['resource'] ?? null;
         if (!is_array($resources)) {
@@ -26,8 +26,11 @@ final class ResourceIndicators
         unset($params['resource']);
         $query = $encode($params);
         foreach ($resources as $resource) {
-            if (!is_string($resource) || trim($resource) === '') {
-                throw new \InvalidArgumentException('Each resource must be a non-empty string');
+            // URI schemes are not limited to HTTP (e.g. urn:example:api).
+            if (!is_string($resource)
+                || !preg_match('/^[a-zA-Z][a-zA-Z0-9+.-]*:[^\x00-\x20\x7f#]+$/D', $resource)
+            ) {
+                throw new \InvalidArgumentException('Each resource must be an absolute URI without a fragment');
             }
             $query .= ($query === '' ? '' : '&') . $encode(['resource' => $resource]);
         }

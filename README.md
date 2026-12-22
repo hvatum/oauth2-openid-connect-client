@@ -173,6 +173,8 @@ $provider = new OpenIDConnectProvider([
 Without `clientAssertionAlgorithm`, the provider uses the JWK's `alg`
 or infers the default from the key (RS256 for RSA, curve-specific for EC).
 An explicit algorithm must match the key type, curve and any JWK `alg`.
+RSA signing keys must be at least 2048 bits. If a server requires a
+larger key, follow its registration policy.
 
 #### Loading keys from environment variables
 
@@ -233,7 +235,13 @@ DPoP keys follow the same contract as `privateKey` / `privateKeyPath`:
 deployments, while `dpopPrivateKeyPath` and `dpopPublicKeyPath` accept
 filesystem paths. Each `*Key` option is mutually exclusive with its `*KeyPath`
 counterpart. The public key may be omitted entirely — it is derived from the
-private key.
+private key. If supplied, it must match the private key. Only the public
+key parameters are included in the proof header.
+
+Keep the DPoP key available for the lifetime of tokens bound to it. A
+new key has a different thumbprint and cannot be used to present an
+existing bound token. Never log private keys, proofs, client assertions,
+authorization codes or token request bodies.
 
 `dpopAlgorithm` defaults to ES256 (P-256). For RSA-PSS, select PS256,
 PS384 or PS512 and provide an RSA key of at least 2048 bits. The proof

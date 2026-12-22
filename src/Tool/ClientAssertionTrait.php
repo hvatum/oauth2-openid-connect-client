@@ -199,7 +199,7 @@ trait ClientAssertionTrait
             $payloadData['authorization_details'] = $this->clientAuthorizationDetails;
         }
 
-        $payload = json_encode($payloadData, JSON_UNESCAPED_SLASHES);
+        $payload = json_encode($payloadData, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
 
         // Build header
         $header = [
@@ -283,7 +283,7 @@ trait ClientAssertionTrait
      *
      * @throws \RuntimeException for unsupported, forbidden, or missing alg/kty
      */
-    private function postProcessClientAssertionJwk(JWK $jwk): JWK
+    private function postProcessClientAssertionJwk(#[\SensitiveParameter] JWK $jwk): JWK
     {
         if ($this->clientAssertionKeyId === null && $jwk->has('kid')) {
             $this->clientAssertionKeyId = $jwk->get('kid');
@@ -372,6 +372,10 @@ trait ClientAssertionTrait
                 ));
             }
             $this->clientAssertionAlgorithm = $alg;
+        }
+
+        if ($kty === 'RSA') {
+            SigningKeyPolicy::requireRsaSize($jwk);
         }
 
         // web-token requires uppercase kty for signing; JWK JSON callers may

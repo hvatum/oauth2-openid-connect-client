@@ -41,7 +41,10 @@ final class ResourceIndicatorsTest extends TestCase
 
     public static function invalidLists(): array
     {
-        return [[[]], [['a' => 'https://api.example']], [['']], [[false]], [[['nested']]]];
+        return [
+            [[]], [['a' => 'https://api.example']], [['']], [[false]], [[['nested']]],
+            [['/relative']], [['https://one.example/#fragment']], [["urn:example:\napi"]],
+        ];
     }
 
     #[DataProvider('invalidLists')]
