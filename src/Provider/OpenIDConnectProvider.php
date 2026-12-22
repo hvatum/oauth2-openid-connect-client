@@ -8,6 +8,7 @@ use GuzzleHttp\Exception\BadResponseException;
 use GuzzleHttp\Exception\TransferException;
 use GuzzleHttp\Psr7\Header;
 use League\OAuth2\Client\Provider\AbstractProvider;
+use League\OAuth2\Client\Grant\AbstractGrant;
 use League\OAuth2\Client\Provider\Exception\IdentityProviderException;
 use League\OAuth2\Client\Token\AccessToken;
 use League\OAuth2\Client\Tool\BearerAuthorizationTrait;
@@ -656,15 +657,29 @@ class OpenIDConnectProvider extends AbstractProvider
      * @param array $options
      * @return AccessToken
      */
-    public function getAccessToken($grant, array $options = [])
+    public function getAccessToken($grant, #[\SensitiveParameter] array $options = [])
     {
         // Extract RFC 9207 iss parameter before passing to parent
         if (array_key_exists('iss', $options)) {
+            if ($options['iss'] !== null && !is_string($options['iss'])) {
+                throw new IdentityProviderException('Invalid callback issuer parameter', 0, null);
+            }
             $this->setCallbackIssuer($options['iss']);
             unset($options['iss']);
         }
 
-        $token = parent::getAccessToken($grant, $options);
+        $grantName = $grant instanceof AbstractGrant ? (string) $grant : $grant;
+        if ($grantName === 'authorization_code') {
+            // RFC 9207 §2.4: check the authorization response before sending the code.
+            $this->assertCallbackIssuer($this->callbackIssuer);
+        }
+
+        try {
+            $token = parent::getAccessToken($grant, $options);
+        } finally {
+            // The original grant parameters are only needed for the inline DPoP retry.
+            $this->lastTokenParams = null;
+        }
         if (!$token instanceof AccessToken) {
             // League types getResourceOwner() on the concrete AccessToken, so a
             // custom createAccessToken() override must stay within that class.
@@ -695,7 +710,7 @@ class OpenIDConnectProvider extends AbstractProvider
             $proof = $this->createDPopProof('POST', $request->getUri());
             $request = $request->withHeader('DPoP', $proof);
             $this->logger->debug('DPoP proof attached to token request', [
-                'uri' => (string) $request->getUri(),
+                'host' => $request->getUri()->getHost(),
                 'has_nonce' => $this->getDPopNonce() !== null,
             ]);
         }
@@ -1326,6 +1341,8 @@ class OpenIDConnectProvider extends AbstractProvider
 
         unset($params['approval_prompt']);
 
+        // A new authorization request must not inherit an earlier callback issuer.
+        $this->setCallbackIssuer(null);
         // Generate and store nonce for ID token validation
         $this->nonce = $this->generateNonce();
         $params['nonce'] = $this->nonce;
@@ -1406,26 +1423,48 @@ class OpenIDConnectProvider extends AbstractProvider
         try {
             $parsed = parent::parseResponse($response);
         } catch (\UnexpectedValueException $e) {
-            $this->logNonJsonResponse($e->getMessage());
+            $this->logger->error('Request failed with non-JSON response');
             throw $e;
         }
 
         // Parent can return string/null for non-JSON responses
         if (!is_array($parsed)) {
-            $message = 'Invalid response from Authorization Server. Expected JSON object, got: ' .
-                (is_string($parsed) ? substr($parsed, 0, 100) : gettype($parsed));
-            $this->logNonJsonResponse($message);
+            $message = 'Invalid response from Authorization Server. Expected JSON object, got: ' . gettype($parsed);
+            $this->logger->error('Request failed with non-JSON response');
             throw new \UnexpectedValueException($message);
         }
 
         return $parsed;
     }
 
-    private function logNonJsonResponse(string $reason): void
+    private function assertCallbackIssuer(?string $callbackIssuer): void
     {
-        $this->logger->error('Request failed with non-JSON response', [
-            'exception' => $reason,
-        ]);
+        // RFC 9207 - Authorization Server Issuer Identification
+        // When the AS advertises support, reject callbacks that are missing the iss parameter
+        if ($callbackIssuer === null
+            && $this->issuerResponseParameterSupported
+            && $this->enforceIssuerIdentification
+        ) {
+            $this->logger->warning('RFC 9207: AS supports issuer identification but callback is missing iss parameter');
+            throw new IdentityProviderException(
+                'Authorization response is missing the iss parameter. '
+                . 'The authorization server advertises authorization_response_iss_parameter_supported. '
+                . 'This may indicate a mix-up attack (RFC 9207).',
+                0,
+                null
+            );
+        }
+
+        // Validate callback issuer parameter against expected issuer
+        // This protects against mix-up attacks when using multiple identity providers
+        if ($callbackIssuer !== null && $callbackIssuer !== $this->issuerUrl) {
+            $this->logger->warning('Issuer mismatch in callback');
+            throw new IdentityProviderException(
+                'Issuer mismatch: callback iss parameter does not match the expected issuer',
+                0,
+                null
+            );
+        }
     }
 
     /**
@@ -1690,39 +1729,7 @@ class OpenIDConnectProvider extends AbstractProvider
             'has_callback_issuer' => $callbackIssuer !== null,
         ]);
 
-        // RFC 9207 - Authorization Server Issuer Identification
-        // When the AS advertises support, reject callbacks that are missing the iss parameter
-        if ($callbackIssuer === null
-            && $this->issuerResponseParameterSupported
-            && $this->enforceIssuerIdentification
-        ) {
-            $this->logger->warning('RFC 9207: AS supports issuer identification but callback is missing iss parameter');
-            throw new IdentityProviderException(
-                'Authorization response is missing the iss parameter. '
-                . 'The authorization server advertises authorization_response_iss_parameter_supported. '
-                . 'This may indicate a mix-up attack (RFC 9207).',
-                0,
-                null
-            );
-        }
-
-        // Validate callback issuer parameter against expected issuer
-        // This protects against mix-up attacks when using multiple identity providers
-        if ($callbackIssuer !== null && $callbackIssuer !== $this->issuerUrl) {
-            $this->logger->warning('Potential mix-up attack: issuer mismatch in callback', [
-                'callback_issuer' => $callbackIssuer,
-                'expected_issuer' => $this->issuerUrl,
-            ]);
-            throw new IdentityProviderException(
-                sprintf(
-                    'Issuer mismatch: callback iss parameter "%s" does not match expected issuer "%s"',
-                    $callbackIssuer,
-                    $this->issuerUrl
-                ),
-                0,
-                null
-            );
-        }
+        $this->assertCallbackIssuer($callbackIssuer);
 
         $decoded = $this->verifyJwsAgainstProviderKeys(
             $idToken,
@@ -1739,10 +1746,7 @@ class OpenIDConnectProvider extends AbstractProvider
         }
         $this->checkRegisteredClaims($decoded, [new NonceChecker($nonce)], $mandatoryClaims, 'ID token', true);
 
-        $this->logger->debug('ID token validated successfully', [
-            'sub' => $decoded['sub'],
-            'iss' => $decoded['iss'] ?? 'unknown',
-        ]);
+        $this->logger->debug('ID token validated successfully');
 
         return $decoded;
     }
