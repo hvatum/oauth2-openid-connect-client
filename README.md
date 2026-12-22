@@ -106,6 +106,32 @@ $provider = new OpenIDConnectProvider([
 
 Supports EC (ES256/ES384/ES512) and RSA (RS256/RS384/RS512, PS256/PS384/PS512) keys in both PEM and JWK formats.
 
+Use `clientAssertionTtl` to set the lifetime of each assertion in seconds
+(positive integer). It overrides `CLIENT_ASSERTION_TTL` (default: 120)
+for this provider instance, not the lifetime of the access token. This
+applies to PAR and token requests, including refreshes and nonce retries.
+
+For example, sign short-lived client assertions with RSA-PSS and use a
+separate EC key for DPoP:
+
+```php
+$provider = new OpenIDConnectProvider([
+    'clientId'                 => 'your-client-id',
+    'issuer'                   => 'https://your-idp.example',
+    'redirectUri'              => 'https://your-app.example/callback',
+    'privateKeyPath'           => '/path/to/rsa-private.pem',
+    'keyId'                    => 'your-key-id',
+    'clientAssertionTtl'       => 8,
+    'clientAssertionAlgorithm' => 'PS256',
+    'dpopPrivateKeyPath'       => '/path/to/p256-private.pem',
+    'dpopAlgorithm'            => 'ES256',
+]);
+```
+
+Without `clientAssertionAlgorithm`, the provider uses the JWK's `alg`
+or infers the default from the key (RS256 for RSA, curve-specific for EC).
+An explicit algorithm must match the key type, curve and any JWK `alg`.
+
 #### Loading keys from environment variables
 
 For 12-factor / Kubernetes-style deployments where the key is injected via an
@@ -152,6 +178,12 @@ deployments, while `dpopPrivateKeyPath` and `dpopPublicKeyPath` accept
 filesystem paths. Each `*Key` option is mutually exclusive with its `*KeyPath`
 counterpart. The public key may be omitted entirely — it is derived from the
 private key.
+
+`dpopAlgorithm` defaults to ES256 (P-256). For RSA-PSS, select PS256,
+PS384 or PS512 and provide an RSA key of at least 2048 bits. The proof
+algorithm is independent of client authentication. If discovery lists
+supported algorithms, the selected algorithm must be in the corresponding
+list. The client does not silently switch algorithms.
 
 ### ID Token Validation
 
@@ -253,7 +285,7 @@ openssl ecparam -name prime256v1 -genkey -noout -out private.pem
 openssl ec -in private.pem -pubout -out public.pem
 ```
 
-### RSA Key Pair (for client assertion)
+### RSA Key Pair (for client assertion or RSA-PSS DPoP)
 
 ```bash
 openssl genrsa -out private.pem 2048

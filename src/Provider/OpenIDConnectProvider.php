@@ -272,6 +272,9 @@ class OpenIDConnectProvider extends AbstractProvider
      *   — for env-var / Kubernetes-style deployments where keys are not on disk.
      *   Mutually exclusive with privateKeyPath; setting both throws.
      * - keyId: Key ID for client assertion
+     * - clientAssertionTtl: Positive integer lifetime in seconds (defaults to CLIENT_ASSERTION_TTL)
+     * - clientAssertionAlgorithm: Signing algorithm for private_key_jwt (must agree with JWK alg)
+     * - dpopAlgorithm: Proof signing algorithm (ES256 by default, or PS256/384/512)
      * - dpopPrivateKeyPath / dpopPublicKeyPath: Filesystem paths to PEM/JWK
      *   DPoP key files (RFC 9449).
      * - dpopPrivateKey / dpopPublicKey: Raw PEM/JWK content for DPoP keys.
@@ -300,6 +303,10 @@ class OpenIDConnectProvider extends AbstractProvider
         array_push(
             $this->guarded,
             'allowedAuthorizedParties',
+            'clientAssertionTtl',
+            'clientAssertionAlgorithm',
+            'configuredClientAssertionAlgorithm',
+            'dpopAlgorithm',
             'enforceIssuerIdentification',
             'jwksCacheTtl',
             'wellKnownCacheTtl'
@@ -343,6 +350,28 @@ class OpenIDConnectProvider extends AbstractProvider
             'enforceIssuerIdentification',
             $this->enforceIssuerIdentification
         );
+
+        if (array_key_exists('clientAssertionTtl', $options)) {
+            $ttl = $options['clientAssertionTtl'];
+            if (!is_int($ttl) || $ttl < 1 || $ttl > PHP_INT_MAX - time()) {
+                throw new \InvalidArgumentException('clientAssertionTtl must be a positive integer number of seconds');
+            }
+            $this->clientAssertionTtl = $ttl;
+        }
+        if (array_key_exists('clientAssertionAlgorithm', $options)) {
+            $alg = $options['clientAssertionAlgorithm'];
+            if (!in_array($alg, static::$allowedAlgorithms, true)) {
+                throw new \InvalidArgumentException('Unsupported clientAssertionAlgorithm');
+            }
+            $this->configuredClientAssertionAlgorithm = $alg;
+        }
+        if (array_key_exists('dpopAlgorithm', $options)) {
+            $alg = $options['dpopAlgorithm'];
+            if (!is_string($alg) || !isset(self::DPOP_ALGORITHMS[$alg])) {
+                throw new \InvalidArgumentException('Unsupported dpopAlgorithm');
+            }
+            $this->dpopAlgorithm = $alg;
+        }
 
         // Derive well-known URL from issuer, or use explicit override
         $this->expectedIssuer = $options['issuer'];
