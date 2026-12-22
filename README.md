@@ -90,6 +90,48 @@ echo $user->getEmail();
 
 ## Advanced Usage
 
+### Scopes
+
+`scope` describes **what** the client asks to do. `resource` identifies
+**where** the access token is intended to be used. Request only the
+permissions required for the current operation. Scope names are
+case-sensitive and defined by the authorization server.
+
+For OpenID Connect sign-in, the default is `openid`. A non-empty scope
+list replaces the default, so include `openid` explicitly for sign-in:
+
+```php
+$authUrl = $provider->getAuthorizationUrl([
+    'scope' => ['openid', 'profile', 'orders.read'],
+    'resource' => 'https://orders.example/api',
+]);
+```
+
+The client sends one space-separated `scope` value, including when PAR
+is enabled. Machine-to-machine requests do not need a user identity:
+
+```php
+$token = $provider->getAccessToken('client_credentials', [
+    'scope' => ['orders.read'],
+    'resource' => 'https://orders.example/api',
+]);
+```
+
+When refreshing a user grant, omit `scope` to request the original scope
+or request a subset. A refresh cannot add permissions. For example, given
+a refresh token from the sign-in flow:
+
+```php
+$token = $provider->getAccessToken('refresh_token', [
+    'refresh_token' => $refreshToken,
+    'scope' => ['orders.read'],
+]);
+```
+
+The authorization server decides which scopes to grant. A requested
+scope is not evidence of permission. Handle `invalid_scope` by checking
+the client registration and grant, not by requesting broader access.
+
 ### Private Key JWT Authentication (RFC 7523)
 
 Use `private_key_jwt` instead of `client_secret` for client authentication:

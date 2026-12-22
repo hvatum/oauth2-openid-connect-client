@@ -1243,6 +1243,38 @@ final class OpenIDConnectProviderTest extends TestCase
         self::assertArrayNotHasKey('client_secret', $params);
     }
 
+    public function testScopesAreSpecificToEachRequest(): void
+    {
+        $history = [];
+        $provider = TestHelper::basicProvider([
+            TestHelper::wellKnownResponse(),
+            TestHelper::parResponse(),
+            TestHelper::tokenResponse(),
+            TestHelper::tokenResponse(),
+            TestHelper::tokenResponse(),
+        ], $history);
+        $url = $provider->getAuthorizationUrl([
+            'scope' => ['openid', 'profile', 'orders.read'],
+            'resource' => 'https://orders.example/api',
+        ]);
+        self::assertStringNotContainsString('scope=', $url);
+        $provider->getAccessToken('client_credentials', ['scope' => ['reports.read', 'reports.export']]);
+        $provider->getAccessToken('refresh_token', ['refresh_token' => 'refresh', 'scope' => ['orders.read']]);
+        $provider->getAccessToken('refresh_token', ['refresh_token' => 'next']);
+
+        $requests = [];
+        foreach (array_slice($history, 1) as $entry) {
+            parse_str((string) $entry['request']->getBody(), $params);
+            $requests[] = $params;
+        }
+        self::assertSame('openid profile orders.read', $requests[0]['scope']);
+        self::assertSame('https://orders.example/api', $requests[0]['resource']);
+        self::assertSame('reports.read reports.export', $requests[1]['scope']);
+        self::assertArrayNotHasKey('resource', $requests[1]);
+        self::assertSame('orders.read', $requests[2]['scope']);
+        self::assertArrayNotHasKey('scope', $requests[3]);
+    }
+
     public function testAuthorizationWithPARPushesDpopThumbprintWhenConfigured(): void
     {
         [$privateKey, $publicKey] = TestHelper::generateEcKeyPair();
