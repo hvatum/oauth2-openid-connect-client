@@ -218,7 +218,6 @@ trait ClientAssertionTrait
         // Build and sign the JWT
         $jwsBuilder = new JWSBuilder($algorithmManager);
         $jws = $jwsBuilder
-            ->create()
             ->withPayload($payload)
             ->addSignature($jwk, $header)
             ->build();

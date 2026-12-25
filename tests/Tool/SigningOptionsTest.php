@@ -25,7 +25,7 @@ final class SigningOptionsTest extends TestCase
         $key = openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_RSA, 'private_key_bits' => 2048]);
         self::assertNotFalse($key);
         self::assertTrue(openssl_pkey_export($key, $pem));
-        $public = JWKFactory::createFromKey($pem)->toPublic();
+        $public = (new JWKFactory())->fromKey($pem)->toPublic();
         $history = [];
         $provider = TestHelper::fullProvider([
             TestHelper::wellKnownResponse([
@@ -85,7 +85,7 @@ final class SigningOptionsTest extends TestCase
     #[DataProvider('pssAlgorithms')]
     public function testRsaProofUsesOnlyPublicParameters(string $alg, string $class): void
     {
-        $key = JWKFactory::createRSAKey(2048, ['alg' => $alg]);
+        $key = (new JWKFactory())->rsa(2048, ['alg' => $alg]);
         $history = [];
         $provider = TestHelper::basicProvider([
             TestHelper::wellKnownResponse(['dpop_signing_alg_values_supported' => [$alg]]),
@@ -156,7 +156,7 @@ final class SigningOptionsTest extends TestCase
     {
         $history = [];
         $provider = TestHelper::basicProvider([TestHelper::wellKnownResponse()], $history, [
-            'privateKey' => json_encode(JWKFactory::createRSAKey(2048, ['alg' => 'RS256', 'kid' => 'key'])),
+            'privateKey' => json_encode((new JWKFactory())->rsa(2048, ['alg' => 'RS256', 'kid' => 'key'])),
             'clientAssertionAlgorithm' => 'PS256',
         ]);
         $this->expectExceptionMessage('clientAssertionAlgorithm conflicts with the JWK alg');
@@ -176,7 +176,7 @@ final class SigningOptionsTest extends TestCase
     public function testAssertionAlgorithmMustFitTheKey(string $type, string $alg, string $message): void
     {
         $key = $type === 'RSA'
-            ? json_encode(JWKFactory::createRSAKey(2048))
+            ? json_encode((new JWKFactory())->rsa(2048))
             : TestHelper::generateEcKeyPair()[0];
         $history = [];
         $provider = TestHelper::basicProvider([TestHelper::wellKnownResponse()], $history, [
@@ -212,7 +212,7 @@ final class SigningOptionsTest extends TestCase
     public function testIncompatibleProofKey(string $type, ?string $alg, string $message): void
     {
         $key = $type === 'EC'
-            ? JWKFactory::createFromKey(TestHelper::generateEcKeyPair()[0])->all()
+            ? (new JWKFactory())->fromKey(TestHelper::generateEcKeyPair()[0])->all()
             : ['kty' => 'RSA', 'n' => 'AQAB', 'e' => 'AQAB', 'd' => 'AQAB'];
         if ($alg !== null) {
             $key['alg'] = $alg;

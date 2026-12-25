@@ -236,7 +236,6 @@ final class TestHelper
         $header = ['alg' => 'ES256', 'typ' => 'JWT', 'kid' => $kid];
 
         $jws = $jwsBuilder
-            ->create()
             ->withPayload($payload)
             ->addSignature($jwk, $header)
             ->build();

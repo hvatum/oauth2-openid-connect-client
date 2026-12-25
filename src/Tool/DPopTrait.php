@@ -183,7 +183,6 @@ trait DPopTrait
         // Build and sign the JWT
         $jwsBuilder = new JWSBuilder($algorithmManager);
         $jws = $jwsBuilder
-            ->create()
             ->withPayload($payload)
             ->addSignature($privateJwk, $header)
             ->build();
