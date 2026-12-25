@@ -13,33 +13,37 @@ Releases before 0.4.0 predate this file; see the git history for those.
 ### Breaking
 
 - The callback `iss` is now checked before the authorization code is
-  exchanged (RFC 9207). If the server advertises
+  exchanged (RFC 9207 §2.4). If the server advertises
   `authorization_response_iss_parameter_supported`, pass `iss` to
   `getAccessToken()`, or call `setCallbackIssuer()` before it. Set
   `enforceIssuerIdentification` to `false` to allow a missing `iss`.
+- RSA keys used to sign client assertions and DPoP proofs must be at least
+  2048 bits (RFC 7518 §3.3 and §3.5).
+- An explicit DPoP public key must match the private key (RFC 9449 §4.3).
+  If it is a JWK with an `alg` (RFC 7517 §4.4), that must be the selected
+  proof algorithm.
+- Each `resource` value, single or in a list, must be an absolute URI
+  without a fragment (RFC 8707 §2).
 
 ### Added
 
-- Per-provider `clientAssertionTtl` and `clientAssertionAlgorithm` options for
-  private_key_jwt. The existing lifetime and key defaults remain in effect
-  when the options are omitted.
-- Opt-in RSA-PSS proofs with `dpopAlgorithm` (PS256, PS384 or PS512).
-  ES256 remains the default.
+- Per-provider `clientAssertionTtl` and `clientAssertionAlgorithm` options
+  for private_key_jwt (RFC 7523 §3). The existing lifetime and key
+  defaults remain in effect when the options are omitted.
+- Opt-in RSA-PSS proofs with `dpopAlgorithm`: PS256, PS384 or PS512
+  (RFC 7518 §3.5). ES256 remains the default.
 - Lists of resource indicators are encoded as repeated `resource`
-  parameters in authorization, PAR and token requests (RFC 8707).
+  parameters in authorization, PAR and token requests (RFC 8707 §2).
 
 ### Changed
 
-- DPoP headers include only the public key parameters. Explicit public
-  keys must match the private key, and JWK algorithms must match the
-  selected proof algorithm.
-- RSA signing keys must be at least 2048 bits. Invalid JSON payloads
-  stop proof and assertion creation instead of proceeding to signing.
+- The JWK in DPoP headers contains only the public key parameters
+  (RFC 9449 §4.2).
+- Invalid JSON payloads stop proof and assertion creation instead of
+  proceeding to signing.
 - Mark key parsing inputs and provider options as sensitive in PHP stack
   traces. Key parse errors no longer chain the underlying exception, whose
   trace can contain the key.
-- Each `resource` value, single or in a list, must be an absolute URI
-  without a fragment (RFC 8707).
 - Exceptions for issuer mismatches and non-JSON responses no longer include
   the issuer values or response text.
 
