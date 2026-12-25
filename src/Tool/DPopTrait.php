@@ -163,7 +163,11 @@ trait DPopTrait
             $payloadData['ath'] = $this->calculateAccessTokenHash($accessToken);
         }
 
-        $payload = json_encode($payloadData, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+        try {
+            $payload = json_encode($payloadData, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+        } catch (\JsonException $e) {
+            throw new \RuntimeException('Failed to JSON-encode the DPoP proof payload: ' . $e->getMessage(), 0, $e);
+        }
 
         // Build DPoP proof header
         $header = [

@@ -199,7 +199,11 @@ trait ClientAssertionTrait
             $payloadData['authorization_details'] = $this->clientAuthorizationDetails;
         }
 
-        $payload = json_encode($payloadData, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+        try {
+            $payload = json_encode($payloadData, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+        } catch (\JsonException $e) {
+            throw new \RuntimeException('Failed to JSON-encode the client assertion payload: ' . $e->getMessage(), 0, $e);
+        }
 
         // Build header
         $header = [

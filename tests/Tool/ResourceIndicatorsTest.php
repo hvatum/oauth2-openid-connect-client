@@ -10,7 +10,7 @@ use PHPUnit\Framework\TestCase;
 
 final class ResourceIndicatorsTest extends TestCase
 {
-    private const RESOURCES = ['https://one.example/a?x=1&y=2', 'https://two.example/b'];
+    private const RESOURCES = ['https://one.example/a?x=1&y=2', 'https://two.example/b', 'dav:'];
 
     public function testParRepeatsResourceOnlyInPostBody(): void
     {
@@ -39,22 +39,33 @@ final class ResourceIndicatorsTest extends TestCase
         self::assertSame(self::RESOURCES[0], $body['resource']);
     }
 
-    public static function invalidLists(): array
+    public function testEmptyResourceListIsOmitted(): void
+    {
+        $history = [];
+        $provider = TestHelper::basicProvider([TestHelper::wellKnownResponse()], $history);
+        $request = $provider->debugAccessTokenRequestFromGrant('client_credentials', ['resource' => []]);
+        $body = (string) $request->getBody();
+        self::assertStringContainsString('grant_type=client_credentials', $body);
+        self::assertStringNotContainsString('resource', $body);
+    }
+
+    public static function invalidResources(): array
     {
         return [
-            [[]], [['a' => 'https://api.example']], [['']], [[false]], [[['nested']]],
+            [''], [false], ['/relative'], ['https://one.example/#fragment'],
+            [['a' => 'https://api.example']], [['']], [[false]], [[['nested']]],
             [['/relative']], [['https://one.example/#fragment']], [["urn:example:\napi"]],
         ];
     }
 
-    #[DataProvider('invalidLists')]
-    public function testInvalidResourceListDoesNotReachPar(array $resources): void
+    #[DataProvider('invalidResources')]
+    public function testInvalidResourceDoesNotReachPar(mixed $resource): void
     {
         $history = [];
         $provider = TestHelper::basicProvider([TestHelper::wellKnownResponse()], $history);
         $this->expectException(\InvalidArgumentException::class);
         $this->expectExceptionMessage('resource');
-        $provider->getAuthorizationUrl(['resource' => $resources]);
+        $provider->getAuthorizationUrl(['resource' => $resource]);
     }
 
     private function assertResources(string $query): void

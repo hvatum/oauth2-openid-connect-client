@@ -10,6 +10,14 @@ Releases before 0.4.0 predate this file; see the git history for those.
 
 ## Unreleased
 
+### Breaking
+
+- The callback `iss` is now checked before the authorization code is
+  exchanged (RFC 9207). If the server advertises
+  `authorization_response_iss_parameter_supported`, pass `iss` to
+  `getAccessToken()`, or call `setCallbackIssuer()` before it. Set
+  `enforceIssuerIdentification` to `false` to allow a missing `iss`.
+
 ### Added
 
 - Per-provider `clientAssertionTtl` and `clientAssertionAlgorithm` options for
@@ -28,7 +36,12 @@ Releases before 0.4.0 predate this file; see the git history for those.
 - RSA signing keys must be at least 2048 bits. Invalid JSON payloads
   stop proof and assertion creation instead of proceeding to signing.
 - Mark key parsing inputs and provider options as sensitive in PHP stack
-  traces. Resource lists reject relative identifiers and fragments.
+  traces. Key parse errors no longer chain the underlying exception, whose
+  trace can contain the key.
+- Each `resource` value, single or in a list, must be an absolute URI
+  without a fragment (RFC 8707).
+- Exceptions for issuer mismatches and non-JSON responses no longer include
+  the issuer values or response text.
 
 ## [0.7.2] - 2026-12-17
 

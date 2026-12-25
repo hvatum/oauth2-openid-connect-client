@@ -199,7 +199,7 @@ assertion.
 
 ### Resource indicators (RFC 8707)
 
-Pass a single absolute URI or a non-empty list of URIs. The client repeats
+Pass a single absolute URI or a list of URIs. The client repeats
 the `resource` parameter for each entry in an authorization URL, pushed
 authorization request or token request. Use only resources allowed by
 the authorization server.
@@ -472,7 +472,7 @@ composer test       # PHPUnit
 composer analyse    # PHPStan
 ```
 
-CI runs the test suite on PHP 8.2 to 8.5 with the highest resolvable
+CI runs the test suite on PHP 8.2 to 8.6 with the highest resolvable
 dependency versions, plus the lowest on PHP 8.2, PHPStan and `composer audit`.
 
 ## License
