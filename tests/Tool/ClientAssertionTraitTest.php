@@ -275,7 +275,7 @@ final class ClientAssertionTraitTest extends TestCase
         $jws = (new CompactSerializer())->unserialize($assertion);
         self::assertSame($expectedAlg, $jws->getSignature(0)->getProtectedHeaderParameter('alg'));
 
-        $publicJwk = JWKFactory::createFromKey($privateKeyPem)->toPublic();
+        $publicJwk = (new JWKFactory())->fromKey($privateKeyPem)->toPublic();
         $verifier = new JWSVerifier(new AlgorithmManager([new $algorithmClass()]));
         self::assertTrue($verifier->verifyWithKey($jws, $publicJwk, 0));
     }
@@ -305,7 +305,7 @@ final class ClientAssertionTraitTest extends TestCase
             'curve_name' => $opensslCurve,
         ]);
         openssl_pkey_export($resource, $privateKeyPem);
-        $jwk = JWKFactory::createFromKey($privateKeyPem)->all() + ['kid' => 'ec-jwk-test'];
+        $jwk = (new JWKFactory())->fromKey($privateKeyPem)->all() + ['kid' => 'ec-jwk-test'];
         if ($jwkAlg !== null) {
             $jwk['alg'] = $jwkAlg;
         }
@@ -323,7 +323,7 @@ final class ClientAssertionTraitTest extends TestCase
         $jws = (new CompactSerializer())->unserialize($params['client_assertion'] ?? '');
         self::assertSame($expectedAlg, $jws->getSignature(0)->getProtectedHeaderParameter('alg'));
 
-        $publicJwk = JWKFactory::createFromKey($privateKeyPem)->toPublic();
+        $publicJwk = (new JWKFactory())->fromKey($privateKeyPem)->toPublic();
         $verifier = new JWSVerifier(new AlgorithmManager([new $algorithmClass()]));
         self::assertTrue($verifier->verifyWithKey($jws, $publicJwk, 0));
     }
@@ -348,7 +348,7 @@ final class ClientAssertionTraitTest extends TestCase
             'curve_name' => $opensslCurve,
         ]);
         openssl_pkey_export($resource, $privateKeyPem);
-        $jwk = JWKFactory::createFromKey($privateKeyPem)->all() + ['alg' => $jwkAlg, 'kid' => 'ec-mismatch'];
+        $jwk = (new JWKFactory())->fromKey($privateKeyPem)->all() + ['alg' => $jwkAlg, 'kid' => 'ec-mismatch'];
 
         $history = [];
         $provider = TestHelper::fullProvider([
@@ -379,7 +379,7 @@ final class ClientAssertionTraitTest extends TestCase
             'curve_name' => 'prime256v1',
         ]);
         openssl_pkey_export($resource, $privateKeyPem);
-        $jwk = JWKFactory::createFromKey($privateKeyPem)->all() + ['kid' => 'ec-no-crv'];
+        $jwk = (new JWKFactory())->fromKey($privateKeyPem)->all() + ['kid' => 'ec-no-crv'];
         unset($jwk['crv']);
         if ($crv !== null) {
             $jwk['crv'] = $crv;

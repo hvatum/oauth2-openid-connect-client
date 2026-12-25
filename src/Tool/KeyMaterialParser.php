@@ -23,7 +23,7 @@ final class KeyMaterialParser
      *
      * Format detection is by leading character after BOM/whitespace strip:
      * `{` is treated as JWK JSON, anything else is delegated to
-     * JWKFactory::createFromKey() which handles PEM, DER, and encrypted PEM.
+     * JWKFactory::fromKey() which handles PEM, DER, and encrypted PEM.
      *
      * @param string $content Raw key material
      * @param string $label Human-readable label used in error messages
@@ -46,7 +46,7 @@ final class KeyMaterialParser
         // Anything non-JSON: delegate to the library, which tries DER first
         // then falls back to PEM (including encrypted PEM with DEK-Info).
         try {
-            return JWKFactory::createFromKey($content);
+            return (new JWKFactory())->fromKey($content);
         } catch (\Throwable $e) {
             // Not chained: the vendor stack trace can contain the raw key.
             throw new \RuntimeException("{$label}: unable to parse as PEM/DER key — {$e->getMessage()}");
@@ -60,7 +60,7 @@ final class KeyMaterialParser
             throw new \RuntimeException("{$label}: not valid JSON");
         }
 
-        // Detect a JWK set upfront. JWKFactory::createFromValues() would also
+        // Detect a JWK set upfront. JWKFactory::fromValues() would also
         // route this to JWKSet, but catching it here gives a clearer message
         // and avoids the JWK|JWKSet union-return-type dance at the call site.
         if (array_key_exists('keys', $decoded) && is_array($decoded['keys'])) {
@@ -73,9 +73,9 @@ final class KeyMaterialParser
             );
         }
 
-        $jwk = JWKFactory::createFromValues($decoded);
+        $jwk = (new JWKFactory())->fromValues($decoded);
 
-        // createFromValues() can still produce a JWKSet for malformed inputs
+        // fromValues() can still produce a JWKSet for malformed inputs
         // that have a 'keys' array buried elsewhere. Defense in depth.
         if ($jwk instanceof JWKSet) {
             throw new \RuntimeException("{$label}: must be a single JWK, not a JWK set");

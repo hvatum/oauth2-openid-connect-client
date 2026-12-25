@@ -1869,7 +1869,7 @@ class OpenIDConnectProvider extends AbstractProvider
             $jwks = $this->getJwks($discoveryRefetched);
             $jwkSet = $this->jwkSetFor($jwks);
 
-            if (!$jwsVerifier->verifyWithKeySet($jws, $jwkSet, 0)) {
+            if (!$jwsVerifier->verify($jws, $jwkSet, 0)->isVerified()) {
                 if ($discoveryRefetched) {
                     throw new \RuntimeException('Signature verification failed');
                 }
@@ -1885,7 +1885,7 @@ class OpenIDConnectProvider extends AbstractProvider
                     throw new \RuntimeException('Signature verification failed');
                 }
                 $jwkSet = $this->jwkSetFor($this->getJwks(true));
-                if (!$jwsVerifier->verifyWithKeySet($jws, $jwkSet, 0)) {
+                if (!$jwsVerifier->verify($jws, $jwkSet, 0)->isVerified()) {
                     throw new \RuntimeException('Signature verification failed');
                 }
             }

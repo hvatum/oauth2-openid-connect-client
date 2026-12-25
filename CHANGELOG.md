@@ -8,6 +8,12 @@ While the major version is 0, breaking changes are released in minor versions.
 
 Releases before 0.4.0 predate this file; see the git history for those.
 
+## Unreleased
+
+### Changed
+
+- Allow `web-token/jwt-library` 5, which requires PHP 8.4.
+
 ## [0.8.1] - 2026-12-25
 
 ### Security
