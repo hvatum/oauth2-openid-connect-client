@@ -28,7 +28,8 @@ Releases before 0.4.0 predate this file; see the git history for those.
 - RSA signing keys must be at least 2048 bits. Invalid JSON payloads
   stop proof and assertion creation instead of proceeding to signing.
 - Mark key parsing inputs and provider options as sensitive in PHP stack
-  traces.
+  traces. Key parse errors no longer chain the underlying exception, whose
+  trace can contain the key.
 - Each `resource` value, single or in a list, must be an absolute URI
   without a fragment (RFC 8707).
 

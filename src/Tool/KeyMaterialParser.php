@@ -48,11 +48,8 @@ final class KeyMaterialParser
         try {
             return JWKFactory::createFromKey($content);
         } catch (\Throwable $e) {
-            throw new \RuntimeException(
-                "{$label}: unable to parse as PEM/DER key — {$e->getMessage()}",
-                0,
-                $e
-            );
+            // Not chained: the vendor stack trace can contain the raw key.
+            throw new \RuntimeException("{$label}: unable to parse as PEM/DER key — {$e->getMessage()}");
         }
     }
 
