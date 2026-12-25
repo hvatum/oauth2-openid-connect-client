@@ -40,6 +40,8 @@ Releases before 0.4.0 predate this file; see the git history for those.
   trace can contain the key.
 - Each `resource` value, single or in a list, must be an absolute URI
   without a fragment (RFC 8707).
+- Exceptions for issuer mismatches and non-JSON responses no longer include
+  the issuer values or response text.
 
 ## [0.7.2] - 2026-12-17
 
