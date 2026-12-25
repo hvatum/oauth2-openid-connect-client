@@ -1625,7 +1625,8 @@ class OpenIDConnectProvider extends AbstractProvider
      * Set callback issuer from authorization response (RFC 9207)
      *
      * Automatically set when passing 'iss' in getAccessToken() options.
-     * Can also be called manually if needed before getIdToken()/validateIdToken().
+     * If called manually, call it before getAccessToken(), which checks the
+     * issuer before sending the code. getAuthorizationUrl() resets it.
      *
      * @param string|null $issuer
      */

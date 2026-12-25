@@ -10,6 +10,14 @@ Releases before 0.4.0 predate this file; see the git history for those.
 
 ## Unreleased
 
+### Breaking
+
+- The callback `iss` is now checked before the authorization code is
+  exchanged (RFC 9207). If the server advertises
+  `authorization_response_iss_parameter_supported`, pass `iss` to
+  `getAccessToken()`, or call `setCallbackIssuer()` before it. Set
+  `enforceIssuerIdentification` to `false` to allow a missing `iss`.
+
 ### Added
 
 - Per-provider `clientAssertionTtl` and `clientAssertionAlgorithm` options for
