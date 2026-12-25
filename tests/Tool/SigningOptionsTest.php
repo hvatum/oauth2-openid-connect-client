@@ -137,7 +137,18 @@ final class SigningOptionsTest extends TestCase
         $history = [];
         $provider = TestHelper::fullProvider([TestHelper::wellKnownResponse()], $history);
         $provider->setDPopNonce("\xff");
-        $this->expectException(\JsonException::class);
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('Failed to JSON-encode the DPoP proof payload');
+        $provider->debugAccessTokenRequestFromGrant('client_credentials');
+    }
+
+    public function testInvalidAuthorizationDetailsEncodingStopsAssertionCreation(): void
+    {
+        $history = [];
+        $provider = TestHelper::fullProvider([TestHelper::wellKnownResponse()], $history);
+        $provider->setClientAuthorizationDetails(["\xff"]);
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('Failed to JSON-encode the client assertion payload');
         $provider->debugAccessTokenRequestFromGrant('client_credentials');
     }
 
