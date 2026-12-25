@@ -1423,14 +1423,20 @@ class OpenIDConnectProvider extends AbstractProvider
         try {
             $parsed = parent::parseResponse($response);
         } catch (\UnexpectedValueException $e) {
-            $this->logger->error('Request failed with non-JSON response');
+            $this->logger->error('Request failed with non-JSON response', [
+                'status' => $response->getStatusCode(),
+                'reason' => $e->getMessage(),
+            ]);
             throw $e;
         }
 
         // Parent can return string/null for non-JSON responses
         if (!is_array($parsed)) {
             $message = 'Invalid response from Authorization Server. Expected JSON object, got: ' . gettype($parsed);
-            $this->logger->error('Request failed with non-JSON response');
+            $this->logger->error('Request failed with non-JSON response', [
+                'status' => $response->getStatusCode(),
+                'reason' => $message,
+            ]);
             throw new \UnexpectedValueException($message);
         }
 
@@ -1458,7 +1464,11 @@ class OpenIDConnectProvider extends AbstractProvider
         // Validate callback issuer parameter against expected issuer
         // This protects against mix-up attacks when using multiple identity providers
         if ($callbackIssuer !== null && $callbackIssuer !== $this->issuerUrl) {
-            $this->logger->warning('Issuer mismatch in callback');
+            // Log only: the callback value is untrusted, and apps may display exception messages.
+            $this->logger->warning('Issuer mismatch in callback', [
+                'callback_issuer' => $callbackIssuer,
+                'expected_issuer' => $this->issuerUrl,
+            ]);
             throw new IdentityProviderException(
                 'Issuer mismatch: callback iss parameter does not match the expected issuer',
                 0,
