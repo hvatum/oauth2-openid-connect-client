@@ -8,6 +8,9 @@ use Jose\Component\Core\AlgorithmManager;
 use Jose\Component\Core\JWK;
 use Jose\Component\Core\Util\Base64UrlSafe;
 use Jose\Component\Signature\Algorithm\ES256;
+use Jose\Component\Signature\Algorithm\PS256;
+use Jose\Component\Signature\Algorithm\PS384;
+use Jose\Component\Signature\Algorithm\PS512;
 use Jose\Component\Signature\JWSBuilder;
 use Jose\Component\Signature\Serializer\CompactSerializer;
 use Psr\Http\Message\ResponseInterface;
@@ -21,11 +24,19 @@ use Psr\Http\Message\UriInterface;
  *
  * Uses web-token/jwt-framework for JWT signing
  *
- * This library uses ES256 for DPoP (mandatory-to-implement per RFC 9449).
- * Other asymmetric algorithms are permitted by the spec but not supported here.
+ * Defaults to ES256. RSA-PSS must be selected explicitly.
  */
 trait DPopTrait
 {
+    private const DPOP_ALGORITHMS = [
+        'ES256' => ES256::class,
+        'PS256' => PS256::class,
+        'PS384' => PS384::class,
+        'PS512' => PS512::class,
+    ];
+
+    protected string $dpopAlgorithm = 'ES256';
+
     /**
      * Resolved raw DPoP private key material (PEM or JWK JSON).
      */
@@ -59,8 +70,8 @@ trait DPopTrait
      * is responsible for reading filesystem paths via the `dpopPrivateKeyPath` /
      * `dpopPublicKeyPath` options before reaching this method.
      *
-     * @param string $privateKeyContent Raw PEM or JWK EC private key content
-     * @param string|null $publicKeyContent Raw PEM or JWK EC public key content
+     * @param string $privateKeyContent Raw PEM or JWK private key content
+     * @param string|null $publicKeyContent Raw PEM or JWK public key content
      *        (optional, derived from private key if null)
      */
     protected function initializeDPoP(string $privateKeyContent, ?string $publicKeyContent = null): void
@@ -103,13 +114,14 @@ trait DPopTrait
             );
         }
 
-        // Validate ES256 against server's advertised DPoP algorithms (if available)
+        // Do not fall back to a different algorithm if discovery excludes this one.
         if ($this->dpopSigningAlgValuesSupported !== null
-            && !in_array('ES256', $this->dpopSigningAlgValuesSupported, true)
+            && !in_array($this->dpopAlgorithm, $this->dpopSigningAlgValuesSupported, true)
         ) {
             throw new \RuntimeException(
                 sprintf(
-                    'DPoP algorithm ES256 is not supported by the authorization server. Supported: %s',
+                    'DPoP algorithm %s is not supported by the authorization server. Supported: %s',
+                    $this->dpopAlgorithm,
                     implode(', ', $this->dpopSigningAlgValuesSupported)
                 )
             );
@@ -151,17 +163,18 @@ trait DPopTrait
             $payloadData['ath'] = $this->calculateAccessTokenHash($accessToken);
         }
 
-        $payload = json_encode($payloadData, JSON_UNESCAPED_SLASHES);
+        $payload = json_encode($payloadData, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
 
         // Build DPoP proof header
         $header = [
-            'alg' => 'ES256',
+            'alg' => $this->dpopAlgorithm,
             'typ' => 'dpop+jwt',
             'jwk' => $publicKeyJwk,
         ];
 
         // Create algorithm manager
-        $algorithmManager = new AlgorithmManager([new ES256()]);
+        $algorithm = self::DPOP_ALGORITHMS[$this->dpopAlgorithm];
+        $algorithmManager = new AlgorithmManager([new $algorithm()]);
 
         // Build and sign the JWT
         $jwsBuilder = new JWSBuilder($algorithmManager);
@@ -209,9 +222,10 @@ trait DPopTrait
 
         $jwk = KeyMaterialParser::parseToJwk($this->dpopPrivateKeyContent, 'DPoP private key');
 
-        if ($jwk->get('kty') !== 'EC') {
-            throw new \RuntimeException('DPoP private key must be EC type');
+        if (!$jwk->has('d')) {
+            throw new \RuntimeException('DPoP private key is missing private key material');
         }
+        $this->validateDPopKey($jwk);
 
         $this->dpopPrivateJwk = $jwk;
         return $this->dpopPrivateJwk;
@@ -229,30 +243,37 @@ trait DPopTrait
             return $this->dpopPublicKeyJwk;
         }
 
+        $jwk = $this->getDPopPrivateJwk();
         if ($this->dpopPublicKeyContent !== null) {
-            // Load from explicit public key material (resolved upstream by the provider)
-            $jwk = KeyMaterialParser::parseToJwk($this->dpopPublicKeyContent, 'DPoP public key');
-        } else {
-            // Derive from private key (private EC JWK contains all public components)
-            $jwk = $this->getDPopPrivateJwk();
+            $public = KeyMaterialParser::parseToJwk($this->dpopPublicKeyContent, 'DPoP public key');
+            $this->validateDPopKey($public);
+            if ($public->thumbprint('sha256') !== $jwk->thumbprint('sha256')) {
+                throw new \RuntimeException('DPoP public key does not match the private key');
+            }
         }
 
-        if ($jwk->get('kty') !== 'EC') {
-            throw new \RuntimeException('DPoP public key must be EC type');
+        // Only public parameters belong in the proof. RSA keys have private
+        // components beyond d (p, q, dp, dq, qi, oth).
+        $fields = $this->dpopAlgorithm === 'ES256' ? ['kty', 'crv', 'x', 'y'] : ['kty', 'n', 'e'];
+        return $this->dpopPublicKeyJwk = array_intersect_key($jwk->all(), array_flip($fields));
+    }
+
+    private function validateDPopKey(#[\SensitiveParameter] JWK $jwk): void
+    {
+        if ($jwk->has('alg') && $jwk->get('alg') !== $this->dpopAlgorithm) {
+            throw new \RuntimeException('dpopAlgorithm conflicts with the JWK alg');
+        }
+        if ($this->dpopAlgorithm === 'ES256') {
+            if ($jwk->get('kty') !== 'EC' || $jwk->get('crv') !== 'P-256') {
+                throw new \RuntimeException('ES256 DPoP requires a P-256 EC key');
+            }
+            return;
         }
 
-        if ($jwk->get('crv') !== 'P-256') {
-            throw new \RuntimeException(
-                "DPoP public key must use P-256 curve, got: " . $jwk->get('crv')
-            );
+        if ($jwk->get('kty') !== 'RSA') {
+            throw new \RuntimeException('RSA-PSS DPoP requires an RSA key');
         }
-
-        // Public key only (no 'd' parameter) for embedding in JWT header
-        $values = $jwk->all();
-        unset($values['d']);
-        $this->dpopPublicKeyJwk = $values;
-
-        return $this->dpopPublicKeyJwk;
+        SigningKeyPolicy::requireRsaSize($jwk);
     }
 
     /**

@@ -8,6 +8,28 @@ While the major version is 0, breaking changes are released in minor versions.
 
 Releases before 0.4.0 predate this file; see the git history for those.
 
+## Unreleased
+
+### Added
+
+- Per-provider `clientAssertionTtl` and `clientAssertionAlgorithm` options for
+  private_key_jwt. The existing lifetime and key defaults remain in effect
+  when the options are omitted.
+- Opt-in RSA-PSS proofs with `dpopAlgorithm` (PS256, PS384 or PS512).
+  ES256 remains the default.
+- Lists of resource indicators are encoded as repeated `resource`
+  parameters in authorization, PAR and token requests (RFC 8707).
+
+### Changed
+
+- DPoP headers include only the public key parameters. Explicit public
+  keys must match the private key, and JWK algorithms must match the
+  selected proof algorithm.
+- RSA signing keys must be at least 2048 bits. Invalid JSON payloads
+  stop proof and assertion creation instead of proceeding to signing.
+- Mark key parsing inputs and provider options as sensitive in PHP stack
+  traces. Resource lists reject relative identifiers and fragments.
+
 ## [0.7.2] - 2026-12-17
 
 ### Changed

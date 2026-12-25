@@ -94,6 +94,9 @@ trait ClientAssertionTrait
      */
     protected string $clientAssertionAlgorithm = 'RS256';
 
+    protected ?string $configuredClientAssertionAlgorithm = null;
+    protected ?int $clientAssertionTtl = null;
+
     /**
      * Initialize client assertion with raw private key content.
      *
@@ -142,7 +145,7 @@ trait ClientAssertionTrait
      *
      * @param string $audience Audience claim value; the issuer identifier per
      *                         draft-ietf-oauth-rfc7523bis §4
-     * @param int|null $expiresIn Expiration time in seconds (defaults to CLIENT_ASSERTION_TTL)
+     * @param int|null $expiresIn Lifetime in seconds (overrides the configured default)
      * @return string Signed JWT
      * @throws \RuntimeException
      */
@@ -152,7 +155,7 @@ trait ClientAssertionTrait
             throw new \RuntimeException('Client assertion not configured');
         }
 
-        $expiresIn = $expiresIn ?? static::CLIENT_ASSERTION_TTL;
+        $expiresIn = $expiresIn ?? $this->clientAssertionTtl ?? static::CLIENT_ASSERTION_TTL;
 
         // Load JWK first (this detects the actual algorithm from the key)
         $jwk = $this->getClientAssertionJwk();
@@ -196,7 +199,7 @@ trait ClientAssertionTrait
             $payloadData['authorization_details'] = $this->clientAuthorizationDetails;
         }
 
-        $payload = json_encode($payloadData, JSON_UNESCAPED_SLASHES);
+        $payload = json_encode($payloadData, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
 
         // Build header
         $header = [
@@ -280,7 +283,7 @@ trait ClientAssertionTrait
      *
      * @throws \RuntimeException for unsupported, forbidden, or missing alg/kty
      */
-    private function postProcessClientAssertionJwk(JWK $jwk): JWK
+    private function postProcessClientAssertionJwk(#[\SensitiveParameter] JWK $jwk): JWK
     {
         if ($this->clientAssertionKeyId === null && $jwk->has('kid')) {
             $this->clientAssertionKeyId = $jwk->get('kid');
@@ -315,6 +318,14 @@ trait ClientAssertionTrait
                 "Unsupported key type '{$jwk->get('kty')}' for client assertion. "
                 . 'Supported: ' . implode(', ', ['EC', ...array_keys(static::$ktyToAlg)])
             );
+        }
+
+        if ($this->configuredClientAssertionAlgorithm !== null) {
+            if ($jwk->has('alg') && $jwk->get('alg') !== $this->configuredClientAssertionAlgorithm) {
+                throw new \RuntimeException('clientAssertionAlgorithm conflicts with the JWK alg');
+            }
+            // Run configured algorithms through the same key/curve checks as JWK alg.
+            $jwk = new JWK(['alg' => $this->configuredClientAssertionAlgorithm] + $jwk->all());
         }
 
         if (!$jwk->has('alg')) {
@@ -361,6 +372,10 @@ trait ClientAssertionTrait
                 ));
             }
             $this->clientAssertionAlgorithm = $alg;
+        }
+
+        if ($kty === 'RSA') {
+            SigningKeyPolicy::requireRsaSize($jwk);
         }
 
         // web-token requires uppercase kty for signing; JWK JSON callers may

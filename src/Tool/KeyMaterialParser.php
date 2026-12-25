@@ -30,7 +30,7 @@ final class KeyMaterialParser
      * @return JWK A single key (never a JWKSet)
      * @throws \RuntimeException when the content is empty, malformed, or a JWK set
      */
-    public static function parseToJwk(string $content, string $label): JWK
+    public static function parseToJwk(#[\SensitiveParameter] string $content, string $label): JWK
     {
         $content = preg_replace('/^\xEF\xBB\xBF/', '', $content);
         $trimmed = trim($content);
@@ -56,7 +56,7 @@ final class KeyMaterialParser
         }
     }
 
-    private static function parseJsonKey(string $json, string $label): JWK
+    private static function parseJsonKey(#[\SensitiveParameter] string $json, string $label): JWK
     {
         $decoded = json_decode($json, true);
         if (!is_array($decoded)) {

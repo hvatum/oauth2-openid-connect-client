@@ -90,6 +90,48 @@ echo $user->getEmail();
 
 ## Advanced Usage
 
+### Scopes
+
+`scope` describes **what** the client asks to do. `resource` identifies
+**where** the access token is intended to be used. Request only the
+permissions required for the current operation. Scope names are
+case-sensitive and defined by the authorization server.
+
+For OpenID Connect sign-in, the default is `openid`. A non-empty scope
+list replaces the default, so include `openid` explicitly for sign-in:
+
+```php
+$authUrl = $provider->getAuthorizationUrl([
+    'scope' => ['openid', 'profile', 'orders.read'],
+    'resource' => 'https://orders.example/api',
+]);
+```
+
+The client sends one space-separated `scope` value, including when PAR
+is enabled. Machine-to-machine requests do not need a user identity:
+
+```php
+$token = $provider->getAccessToken('client_credentials', [
+    'scope' => ['orders.read'],
+    'resource' => 'https://orders.example/api',
+]);
+```
+
+When refreshing a user grant, omit `scope` to request the original scope
+or request a subset. A refresh cannot add permissions. For example, given
+a refresh token from the sign-in flow:
+
+```php
+$token = $provider->getAccessToken('refresh_token', [
+    'refresh_token' => $refreshToken,
+    'scope' => ['orders.read'],
+]);
+```
+
+The authorization server decides which scopes to grant. A requested
+scope is not evidence of permission. Handle `invalid_scope` by checking
+the client registration and grant, not by requesting broader access.
+
 ### Private Key JWT Authentication (RFC 7523)
 
 Use `private_key_jwt` instead of `client_secret` for client authentication:
@@ -105,6 +147,34 @@ $provider = new OpenIDConnectProvider([
 ```
 
 Supports EC (ES256/ES384/ES512) and RSA (RS256/RS384/RS512, PS256/PS384/PS512) keys in both PEM and JWK formats.
+
+Use `clientAssertionTtl` to set the lifetime of each assertion in seconds
+(positive integer). It overrides `CLIENT_ASSERTION_TTL` (default: 120)
+for this provider instance, not the lifetime of the access token. This
+applies to PAR and token requests, including refreshes and nonce retries.
+
+For example, sign short-lived client assertions with RSA-PSS and use a
+separate EC key for DPoP:
+
+```php
+$provider = new OpenIDConnectProvider([
+    'clientId'                 => 'your-client-id',
+    'issuer'                   => 'https://your-idp.example',
+    'redirectUri'              => 'https://your-app.example/callback',
+    'privateKeyPath'           => '/path/to/rsa-private.pem',
+    'keyId'                    => 'your-key-id',
+    'clientAssertionTtl'       => 8,
+    'clientAssertionAlgorithm' => 'PS256',
+    'dpopPrivateKeyPath'       => '/path/to/p256-private.pem',
+    'dpopAlgorithm'            => 'ES256',
+]);
+```
+
+Without `clientAssertionAlgorithm`, the provider uses the JWK's `alg`
+or infers the default from the key (RS256 for RSA, curve-specific for EC).
+An explicit algorithm must match the key type, curve and any JWK `alg`.
+RSA signing keys must be at least 2048 bits. If a server requires a
+larger key, follow its registration policy.
 
 #### Loading keys from environment variables
 
@@ -126,6 +196,20 @@ exclusive — setting both throws an `InvalidArgumentException` at construction.
 An empty string is treated as unset, so an unset env var bound to `''` falls
 back to a configured `privateKeyPath` rather than silently disabling client
 assertion.
+
+### Resource indicators (RFC 8707)
+
+Pass a single absolute URI or a non-empty list of URIs. The client repeats
+the `resource` parameter for each entry in an authorization URL, pushed
+authorization request or token request. Use only resources allowed by
+the authorization server.
+
+```php
+$authUrl = $provider->getAuthorizationUrl([
+    'scope' => ['openid', 'read'],
+    'resource' => ['https://one.example/api', 'https://two.example/api'],
+]);
+```
 
 ### DPoP Token Binding (RFC 9449)
 
@@ -151,7 +235,19 @@ DPoP keys follow the same contract as `privateKey` / `privateKeyPath`:
 deployments, while `dpopPrivateKeyPath` and `dpopPublicKeyPath` accept
 filesystem paths. Each `*Key` option is mutually exclusive with its `*KeyPath`
 counterpart. The public key may be omitted entirely — it is derived from the
-private key.
+private key. If supplied, it must match the private key. Only the public
+key parameters are included in the proof header.
+
+Keep the DPoP key available for the lifetime of tokens bound to it. A
+new key has a different thumbprint and cannot be used to present an
+existing bound token. Never log private keys, proofs, client assertions,
+authorization codes or token request bodies.
+
+`dpopAlgorithm` defaults to ES256 (P-256). For RSA-PSS, select PS256,
+PS384 or PS512 and provide an RSA key of at least 2048 bits. The proof
+algorithm is independent of client authentication. If discovery lists
+supported algorithms, the selected algorithm must be in the corresponding
+list. The client does not silently switch algorithms.
 
 ### ID Token Validation
 
@@ -253,7 +349,7 @@ openssl ecparam -name prime256v1 -genkey -noout -out private.pem
 openssl ec -in private.pem -pubout -out public.pem
 ```
 
-### RSA Key Pair (for client assertion)
+### RSA Key Pair (for client assertion or RSA-PSS DPoP)
 
 ```bash
 openssl genrsa -out private.pem 2048
@@ -362,6 +458,7 @@ class MyProvider extends OpenIDConnectProvider
 | [RFC 7523](https://datatracker.ietf.org/doc/html/rfc7523) | JWT Bearer Client Authentication | Supported |
 | [RFC 7636](https://datatracker.ietf.org/doc/html/rfc7636) | PKCE (S256) | Supported |
 | [RFC 7638](https://datatracker.ietf.org/doc/html/rfc7638) | JWK Thumbprint | Supported |
+| [RFC 8707](https://datatracker.ietf.org/doc/html/rfc8707) | Resource Indicators | Repeated request parameters |
 | [RFC 9126](https://datatracker.ietf.org/doc/html/rfc9126) | Pushed Authorization Requests (PAR) | Supported |
 | [RFC 9207](https://datatracker.ietf.org/doc/html/rfc9207) | Authorization Server Issuer Identification | Supported |
 | [RFC 9396](https://datatracker.ietf.org/doc/html/rfc9396) | Rich Authorization Requests | Supported |

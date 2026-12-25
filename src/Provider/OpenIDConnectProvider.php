@@ -8,6 +8,7 @@ use GuzzleHttp\Exception\BadResponseException;
 use GuzzleHttp\Exception\TransferException;
 use GuzzleHttp\Psr7\Header;
 use League\OAuth2\Client\Provider\AbstractProvider;
+use League\OAuth2\Client\Grant\AbstractGrant;
 use League\OAuth2\Client\Provider\Exception\IdentityProviderException;
 use League\OAuth2\Client\Token\AccessToken;
 use League\OAuth2\Client\Tool\BearerAuthorizationTrait;
@@ -39,6 +40,7 @@ use Psr\Log\NullLogger;
 use Hvatum\OpenIDConnect\Client\OptionProvider\OpenIDConnectOptionProvider;
 use Hvatum\OpenIDConnect\Client\Tool\ClientAssertionTrait;
 use Hvatum\OpenIDConnect\Client\Tool\DPopTrait;
+use Hvatum\OpenIDConnect\Client\Tool\ResourceIndicators;
 use Hvatum\OpenIDConnect\Client\Tool\PARTrait;
 use Hvatum\OpenIDConnect\Client\Tool\WellKnownConfigTrait;
 use Hvatum\OpenIDConnect\Client\Cache\FilesystemCache;
@@ -272,6 +274,9 @@ class OpenIDConnectProvider extends AbstractProvider
      *   — for env-var / Kubernetes-style deployments where keys are not on disk.
      *   Mutually exclusive with privateKeyPath; setting both throws.
      * - keyId: Key ID for client assertion
+     * - clientAssertionTtl: Positive integer lifetime in seconds (defaults to CLIENT_ASSERTION_TTL)
+     * - clientAssertionAlgorithm: Signing algorithm for private_key_jwt (must agree with JWK alg)
+     * - dpopAlgorithm: Proof signing algorithm (ES256 by default, or PS256/384/512)
      * - dpopPrivateKeyPath / dpopPublicKeyPath: Filesystem paths to PEM/JWK
      *   DPoP key files (RFC 9449).
      * - dpopPrivateKey / dpopPublicKey: Raw PEM/JWK content for DPoP keys.
@@ -285,7 +290,7 @@ class OpenIDConnectProvider extends AbstractProvider
      * @param array $options Provider configuration options
      * @param array $collaborators Optional collaborators (httpClient, requestFactory, logger, cache)
      */
-    public function __construct(array $options = [], array $collaborators = [])
+    public function __construct(#[\SensitiveParameter] array $options = [], array $collaborators = [])
     {
         if (empty($options['issuer'])) {
             throw new \InvalidArgumentException('issuer is required for OpenID Connect discovery');
@@ -300,6 +305,10 @@ class OpenIDConnectProvider extends AbstractProvider
         array_push(
             $this->guarded,
             'allowedAuthorizedParties',
+            'clientAssertionTtl',
+            'clientAssertionAlgorithm',
+            'configuredClientAssertionAlgorithm',
+            'dpopAlgorithm',
             'enforceIssuerIdentification',
             'jwksCacheTtl',
             'wellKnownCacheTtl'
@@ -343,6 +352,28 @@ class OpenIDConnectProvider extends AbstractProvider
             'enforceIssuerIdentification',
             $this->enforceIssuerIdentification
         );
+
+        if (array_key_exists('clientAssertionTtl', $options)) {
+            $ttl = $options['clientAssertionTtl'];
+            if (!is_int($ttl) || $ttl < 1 || $ttl > PHP_INT_MAX - time()) {
+                throw new \InvalidArgumentException('clientAssertionTtl must be a positive integer number of seconds');
+            }
+            $this->clientAssertionTtl = $ttl;
+        }
+        if (array_key_exists('clientAssertionAlgorithm', $options)) {
+            $alg = $options['clientAssertionAlgorithm'];
+            if (!in_array($alg, static::$allowedAlgorithms, true)) {
+                throw new \InvalidArgumentException('Unsupported clientAssertionAlgorithm');
+            }
+            $this->configuredClientAssertionAlgorithm = $alg;
+        }
+        if (array_key_exists('dpopAlgorithm', $options)) {
+            $alg = $options['dpopAlgorithm'];
+            if (!is_string($alg) || !isset(self::DPOP_ALGORITHMS[$alg])) {
+                throw new \InvalidArgumentException('Unsupported dpopAlgorithm');
+            }
+            $this->dpopAlgorithm = $alg;
+        }
 
         // Derive well-known URL from issuer, or use explicit override
         $this->expectedIssuer = $options['issuer'];
@@ -409,7 +440,7 @@ class OpenIDConnectProvider extends AbstractProvider
      * @return string|null Raw key content, or null if neither option is set
      */
     private static function resolveKeyMaterialOption(
-        array $options,
+        #[\SensitiveParameter] array $options,
         string $rawOption,
         string $pathOption
     ): ?string {
@@ -465,7 +496,7 @@ class OpenIDConnectProvider extends AbstractProvider
      *
      * @param array<string,mixed> $options
      */
-    private static function extractStringOption(array $options, string $key): ?string
+    private static function extractStringOption(#[\SensitiveParameter] array $options, string $key): ?string
     {
         if (!array_key_exists($key, $options)) {
             return null;
@@ -514,7 +545,7 @@ class OpenIDConnectProvider extends AbstractProvider
      *
      * @param array<string,mixed> $options
      */
-    protected function resolveCacheTtlOption(array $options, string $optionName, int $default): int
+    protected function resolveCacheTtlOption(#[\SensitiveParameter] array $options, string $optionName, int $default): int
     {
         if (!array_key_exists($optionName, $options)) {
             return $default;
@@ -530,7 +561,7 @@ class OpenIDConnectProvider extends AbstractProvider
         return $value;
     }
 
-    protected function resolveBoolOption(array $options, string $optionName, bool $default): bool
+    protected function resolveBoolOption(#[\SensitiveParameter] array $options, string $optionName, bool $default): bool
     {
         if (!array_key_exists($optionName, $options)) {
             return $default;
@@ -552,7 +583,7 @@ class OpenIDConnectProvider extends AbstractProvider
      * @param array<string> $default
      * @return array<string>
      */
-    protected function resolveStringListOption(array $options, string $optionName, array $default): array
+    protected function resolveStringListOption(#[\SensitiveParameter] array $options, string $optionName, array $default): array
     {
         if (!array_key_exists($optionName, $options)) {
             return $default;
@@ -626,15 +657,29 @@ class OpenIDConnectProvider extends AbstractProvider
      * @param array $options
      * @return AccessToken
      */
-    public function getAccessToken($grant, array $options = [])
+    public function getAccessToken($grant, #[\SensitiveParameter] array $options = [])
     {
         // Extract RFC 9207 iss parameter before passing to parent
         if (array_key_exists('iss', $options)) {
+            if ($options['iss'] !== null && !is_string($options['iss'])) {
+                throw new IdentityProviderException('Invalid callback issuer parameter', 0, null);
+            }
             $this->setCallbackIssuer($options['iss']);
             unset($options['iss']);
         }
 
-        $token = parent::getAccessToken($grant, $options);
+        $grantName = $grant instanceof AbstractGrant ? (string) $grant : $grant;
+        if ($grantName === 'authorization_code') {
+            // RFC 9207 §2.4: check the authorization response before sending the code.
+            $this->assertCallbackIssuer($this->callbackIssuer);
+        }
+
+        try {
+            $token = parent::getAccessToken($grant, $options);
+        } finally {
+            // The original grant parameters are only needed for the inline DPoP retry.
+            $this->lastTokenParams = null;
+        }
         if (!$token instanceof AccessToken) {
             // League types getResourceOwner() on the concrete AccessToken, so a
             // custom createAccessToken() override must stay within that class.
@@ -665,7 +710,7 @@ class OpenIDConnectProvider extends AbstractProvider
             $proof = $this->createDPopProof('POST', $request->getUri());
             $request = $request->withHeader('DPoP', $proof);
             $this->logger->debug('DPoP proof attached to token request', [
-                'uri' => (string) $request->getUri(),
+                'host' => $request->getUri()->getHost(),
                 'has_nonce' => $this->getDPopNonce() !== null,
             ]);
         }
@@ -700,6 +745,12 @@ class OpenIDConnectProvider extends AbstractProvider
     protected function getClientAssertionAudience(): string
     {
         return $this->issuerUrl;
+    }
+
+    /** Apply RFC 8707 to both the authorization URL and the token request. */
+    protected function buildQueryString(array $params)
+    {
+        return ResourceIndicators::encode($params, parent::buildQueryString(...));
     }
 
     /**
@@ -1290,6 +1341,8 @@ class OpenIDConnectProvider extends AbstractProvider
 
         unset($params['approval_prompt']);
 
+        // A new authorization request must not inherit an earlier callback issuer.
+        $this->setCallbackIssuer(null);
         // Generate and store nonce for ID token validation
         $this->nonce = $this->generateNonce();
         $params['nonce'] = $this->nonce;
@@ -1370,26 +1423,48 @@ class OpenIDConnectProvider extends AbstractProvider
         try {
             $parsed = parent::parseResponse($response);
         } catch (\UnexpectedValueException $e) {
-            $this->logNonJsonResponse($e->getMessage());
+            $this->logger->error('Request failed with non-JSON response');
             throw $e;
         }
 
         // Parent can return string/null for non-JSON responses
         if (!is_array($parsed)) {
-            $message = 'Invalid response from Authorization Server. Expected JSON object, got: ' .
-                (is_string($parsed) ? substr($parsed, 0, 100) : gettype($parsed));
-            $this->logNonJsonResponse($message);
+            $message = 'Invalid response from Authorization Server. Expected JSON object, got: ' . gettype($parsed);
+            $this->logger->error('Request failed with non-JSON response');
             throw new \UnexpectedValueException($message);
         }
 
         return $parsed;
     }
 
-    private function logNonJsonResponse(string $reason): void
+    private function assertCallbackIssuer(?string $callbackIssuer): void
     {
-        $this->logger->error('Request failed with non-JSON response', [
-            'exception' => $reason,
-        ]);
+        // RFC 9207 - Authorization Server Issuer Identification
+        // When the AS advertises support, reject callbacks that are missing the iss parameter
+        if ($callbackIssuer === null
+            && $this->issuerResponseParameterSupported
+            && $this->enforceIssuerIdentification
+        ) {
+            $this->logger->warning('RFC 9207: AS supports issuer identification but callback is missing iss parameter');
+            throw new IdentityProviderException(
+                'Authorization response is missing the iss parameter. '
+                . 'The authorization server advertises authorization_response_iss_parameter_supported. '
+                . 'This may indicate a mix-up attack (RFC 9207).',
+                0,
+                null
+            );
+        }
+
+        // Validate callback issuer parameter against expected issuer
+        // This protects against mix-up attacks when using multiple identity providers
+        if ($callbackIssuer !== null && $callbackIssuer !== $this->issuerUrl) {
+            $this->logger->warning('Issuer mismatch in callback');
+            throw new IdentityProviderException(
+                'Issuer mismatch: callback iss parameter does not match the expected issuer',
+                0,
+                null
+            );
+        }
     }
 
     /**
@@ -1654,39 +1729,7 @@ class OpenIDConnectProvider extends AbstractProvider
             'has_callback_issuer' => $callbackIssuer !== null,
         ]);
 
-        // RFC 9207 - Authorization Server Issuer Identification
-        // When the AS advertises support, reject callbacks that are missing the iss parameter
-        if ($callbackIssuer === null
-            && $this->issuerResponseParameterSupported
-            && $this->enforceIssuerIdentification
-        ) {
-            $this->logger->warning('RFC 9207: AS supports issuer identification but callback is missing iss parameter');
-            throw new IdentityProviderException(
-                'Authorization response is missing the iss parameter. '
-                . 'The authorization server advertises authorization_response_iss_parameter_supported. '
-                . 'This may indicate a mix-up attack (RFC 9207).',
-                0,
-                null
-            );
-        }
-
-        // Validate callback issuer parameter against expected issuer
-        // This protects against mix-up attacks when using multiple identity providers
-        if ($callbackIssuer !== null && $callbackIssuer !== $this->issuerUrl) {
-            $this->logger->warning('Potential mix-up attack: issuer mismatch in callback', [
-                'callback_issuer' => $callbackIssuer,
-                'expected_issuer' => $this->issuerUrl,
-            ]);
-            throw new IdentityProviderException(
-                sprintf(
-                    'Issuer mismatch: callback iss parameter "%s" does not match expected issuer "%s"',
-                    $callbackIssuer,
-                    $this->issuerUrl
-                ),
-                0,
-                null
-            );
-        }
+        $this->assertCallbackIssuer($callbackIssuer);
 
         $decoded = $this->verifyJwsAgainstProviderKeys(
             $idToken,
@@ -1703,10 +1746,7 @@ class OpenIDConnectProvider extends AbstractProvider
         }
         $this->checkRegisteredClaims($decoded, [new NonceChecker($nonce)], $mandatoryClaims, 'ID token', true);
 
-        $this->logger->debug('ID token validated successfully', [
-            'sub' => $decoded['sub'],
-            'iss' => $decoded['iss'] ?? 'unknown',
-        ]);
+        $this->logger->debug('ID token validated successfully');
 
         return $decoded;
     }

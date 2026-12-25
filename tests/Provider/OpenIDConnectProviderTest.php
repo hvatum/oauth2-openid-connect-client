@@ -458,33 +458,56 @@ final class OpenIDConnectProviderTest extends TestCase
 
     public function testGetAccessTokenRejectsIssOptionMismatch(): void
     {
-        [$private, , $jwk] = TestHelper::generateEcKeyPair();
-        $idToken = TestHelper::signIdToken([
-            'iss' => 'https://idp.test',
-            'sub' => 'user-123',
-            'aud' => 'client-123',
-            'exp' => time() + 3600,
-            'iat' => time(),
-        ], $private, $jwk['kid']);
+        $history = [];
+        $provider = TestHelper::basicProvider([TestHelper::wellKnownResponse()], $history);
+        try {
+            $provider->getAccessToken('authorization_code', ['code' => 'abc', 'iss' => 'https://other.example']);
+            self::fail('Expected an issuer mismatch');
+        } catch (IdentityProviderException $e) {
+            self::assertStringContainsString('Issuer mismatch', $e->getMessage());
+            self::assertCount(1, $history, 'Only discovery should have been requested');
+        }
+    }
 
+    public function testCallbackIssuerMustBeASingleString(): void
+    {
+        $history = [];
+        $provider = TestHelper::basicProvider([TestHelper::wellKnownResponse()], $history);
+        $this->expectException(IdentityProviderException::class);
+        $this->expectExceptionMessage('Invalid callback issuer parameter');
+        $provider->getAccessToken('authorization_code', ['code' => 'abc', 'iss' => ['https://idp.test']]);
+    }
+
+    public function testNewAuthorizationDoesNotInheritPreviouslyAcceptedIssuer(): void
+    {
         $history = [];
         $provider = TestHelper::basicProvider([
-            TestHelper::wellKnownResponse([
-                'authorization_response_iss_parameter_supported' => true,
-            ]),
-            TestHelper::tokenResponse(['id_token' => $idToken]),
-            TestHelper::jwksResponse($jwk),
+            TestHelper::wellKnownResponse(['authorization_response_iss_parameter_supported' => true]),
+            TestHelper::parResponse(),
         ], $history);
+        $provider->setCallbackIssuer('https://idp.test');
+        $provider->getAuthorizationUrl();
+        self::assertNull($provider->getCallbackIssuer());
+        try {
+            $provider->getAccessToken(new \League\OAuth2\Client\Grant\AuthorizationCode(), ['code' => 'abc']);
+            self::fail('Expected a missing issuer error');
+        } catch (IdentityProviderException $e) {
+            self::assertStringContainsString('missing the iss parameter', $e->getMessage());
+            self::assertCount(2, $history, 'Only discovery and PAR should have been requested');
+        }
+    }
 
-        // Pass mismatched iss
-        $provider->getAccessToken('authorization_code', [
-            'code' => 'auth-code-123',
-            'iss' => 'https://evil.example.com',
-        ]);
-
-        $this->expectException(\League\OAuth2\Client\Provider\Exception\IdentityProviderException::class);
-        $this->expectExceptionMessage('Issuer mismatch');
-        $provider->getIdToken();
+    public function testOtherGrantsDoNotRequireAnAuthorizationResponseIssuer(): void
+    {
+        $history = [];
+        $provider = TestHelper::basicProvider([
+            TestHelper::wellKnownResponse(['authorization_response_iss_parameter_supported' => true]),
+            TestHelper::tokenResponse(),
+            TestHelper::tokenResponse(),
+        ], $history);
+        $provider->getAccessToken('client_credentials');
+        $provider->getAccessToken('refresh_token', ['refresh_token' => 'refresh']);
+        self::assertCount(3, $history);
     }
 
     public function testGetIdTokenRevalidatesAfterNonceChange(): void
@@ -1241,6 +1264,38 @@ final class OpenIDConnectProviderTest extends TestCase
         self::assertArrayNotHasKey('code_challenge', $params);
         self::assertArrayNotHasKey('redirect_uri', $params);
         self::assertArrayNotHasKey('client_secret', $params);
+    }
+
+    public function testScopesAreSpecificToEachRequest(): void
+    {
+        $history = [];
+        $provider = TestHelper::basicProvider([
+            TestHelper::wellKnownResponse(),
+            TestHelper::parResponse(),
+            TestHelper::tokenResponse(),
+            TestHelper::tokenResponse(),
+            TestHelper::tokenResponse(),
+        ], $history);
+        $url = $provider->getAuthorizationUrl([
+            'scope' => ['openid', 'profile', 'orders.read'],
+            'resource' => 'https://orders.example/api',
+        ]);
+        self::assertStringNotContainsString('scope=', $url);
+        $provider->getAccessToken('client_credentials', ['scope' => ['reports.read', 'reports.export']]);
+        $provider->getAccessToken('refresh_token', ['refresh_token' => 'refresh', 'scope' => ['orders.read']]);
+        $provider->getAccessToken('refresh_token', ['refresh_token' => 'next']);
+
+        $requests = [];
+        foreach (array_slice($history, 1) as $entry) {
+            parse_str((string) $entry['request']->getBody(), $params);
+            $requests[] = $params;
+        }
+        self::assertSame('openid profile orders.read', $requests[0]['scope']);
+        self::assertSame('https://orders.example/api', $requests[0]['resource']);
+        self::assertSame('reports.read reports.export', $requests[1]['scope']);
+        self::assertArrayNotHasKey('resource', $requests[1]);
+        self::assertSame('orders.read', $requests[2]['scope']);
+        self::assertArrayNotHasKey('scope', $requests[3]);
     }
 
     public function testAuthorizationWithPARPushesDpopThumbprintWhenConfigured(): void

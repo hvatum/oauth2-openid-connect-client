@@ -38,13 +38,16 @@ trait PARTrait
 
         // Authenticate the PAR request (implementors can override this method)
         $params = $this->authenticatePARRequest($params);
+        $body = ResourceIndicators::encode(
+            $params,
+            static fn(array $fields): string => http_build_query($fields, '', '&', \PHP_QUERY_RFC1738)
+        );
 
         // Make PAR request
         try {
             $request = $this->getRequest('POST', $this->parUrl);
 
             // Set body with form data
-            $body = http_build_query($params, '', '&', \PHP_QUERY_RFC1738);
             $request = $request
                 ->withHeader('Content-Type', 'application/x-www-form-urlencoded')
                 ->withBody($this->getStreamFactory()->createStream($body));
