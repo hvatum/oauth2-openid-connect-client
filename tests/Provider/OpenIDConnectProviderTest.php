@@ -497,6 +497,24 @@ final class OpenIDConnectProviderTest extends TestCase
         }
     }
 
+    public function testIssuerOptOutAllowsMissingButNotWrongIssuerAtCodeExchange(): void
+    {
+        $history = [];
+        $provider = TestHelper::basicProvider([
+            TestHelper::wellKnownResponse(['authorization_response_iss_parameter_supported' => true]),
+            TestHelper::tokenResponse(),
+        ], $history, ['enforceIssuerIdentification' => false]);
+        $provider->getAccessToken('authorization_code', ['code' => 'abc']);
+        self::assertCount(2, $history);
+        try {
+            $provider->getAccessToken('authorization_code', ['code' => 'def', 'iss' => 'https://other.example']);
+            self::fail('Expected an issuer mismatch');
+        } catch (IdentityProviderException $e) {
+            self::assertStringContainsString('Issuer mismatch', $e->getMessage());
+            self::assertCount(2, $history, 'The second code should not have been sent');
+        }
+    }
+
     public function testOtherGrantsDoNotRequireAnAuthorizationResponseIssuer(): void
     {
         $history = [];

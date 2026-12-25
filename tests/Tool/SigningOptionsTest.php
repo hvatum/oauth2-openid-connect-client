@@ -152,6 +152,32 @@ final class SigningOptionsTest extends TestCase
         $provider->debugAccessTokenRequestFromGrant('client_credentials');
     }
 
+    public static function mismatchedAssertionAlgorithms(): array
+    {
+        return [
+            'EC alg on RSA' => ['RSA', 'ES256', "cannot be used with key type 'RSA'"],
+            'RSA alg on EC' => ['EC', 'PS256', "does not match the key's curve 'P-256'"],
+            'P-384 alg on P-256' => ['EC', 'ES384', "does not match the key's curve 'P-256'"],
+        ];
+    }
+
+    #[DataProvider('mismatchedAssertionAlgorithms')]
+    public function testAssertionAlgorithmMustFitTheKey(string $type, string $alg, string $message): void
+    {
+        $key = $type === 'RSA'
+            ? json_encode(JWKFactory::createRSAKey(2048))
+            : TestHelper::generateEcKeyPair()[0];
+        $history = [];
+        $provider = TestHelper::basicProvider([TestHelper::wellKnownResponse()], $history, [
+            'privateKey' => $key,
+            'keyId' => 'test-key',
+            'clientAssertionAlgorithm' => $alg,
+        ]);
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage($message);
+        $provider->debugAccessTokenRequestFromGrant('client_credentials');
+    }
+
     public function testDpopDoesNotFallBackToAdvertisedAlgorithm(): void
     {
         $history = [];
