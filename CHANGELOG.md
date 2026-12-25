@@ -8,6 +8,13 @@ While the major version is 0, breaking changes are released in minor versions.
 
 Releases before 0.4.0 predate this file; see the git history for those.
 
+## Unreleased
+
+### Security
+
+- Require `web-token/jwt-library` 4.3.1 or newer. Earlier versions have known
+  security advisories.
+
 ## [0.8.0] - 2026-12-25
 
 ### Breaking
