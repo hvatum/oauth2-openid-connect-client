@@ -8,7 +8,6 @@ use GuzzleHttp\Exception\BadResponseException;
 use GuzzleHttp\Exception\TransferException;
 use GuzzleHttp\Psr7\Header;
 use League\OAuth2\Client\Provider\AbstractProvider;
-use League\OAuth2\Client\Grant\AbstractGrant;
 use League\OAuth2\Client\Provider\Exception\IdentityProviderException;
 use League\OAuth2\Client\Token\AccessToken;
 use League\OAuth2\Client\Tool\BearerAuthorizationTrait;
@@ -668,12 +667,6 @@ class OpenIDConnectProvider extends AbstractProvider
             unset($options['iss']);
         }
 
-        $grantName = $grant instanceof AbstractGrant ? (string) $grant : $grant;
-        if ($grantName === 'authorization_code') {
-            // RFC 9207 §2.4: check the authorization response before sending the code.
-            $this->assertCallbackIssuer($this->callbackIssuer);
-        }
-
         try {
             $token = parent::getAccessToken($grant, $options);
         } finally {
@@ -701,6 +694,13 @@ class OpenIDConnectProvider extends AbstractProvider
      */
     protected function getAccessTokenRequest(array $params)
     {
+        // RFC 9207 §2.4: check the authorization response before sending the code.
+        // Only the final parameters are reliable: league resolves grant aliases
+        // and lets the options override grant_type.
+        if (($params['grant_type'] ?? null) === 'authorization_code') {
+            $this->assertCallbackIssuer($this->callbackIssuer);
+        }
+
         // Store params for potential DPoP nonce retry
         $this->lastTokenParams = $params;
 

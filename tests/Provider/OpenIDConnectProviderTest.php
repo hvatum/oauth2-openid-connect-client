@@ -6,6 +6,7 @@ namespace Hvatum\OpenIDConnect\Client\Test\Provider;
 
 use GuzzleHttp\Psr7\Response;
 use GuzzleHttp\Psr7\Request;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Hvatum\OpenIDConnect\Client\Test\InterfaceOnlyTokenTestProvider;
 use Hvatum\OpenIDConnect\Client\Test\TokenEndpointAudienceTestHelper;
@@ -462,6 +463,28 @@ final class OpenIDConnectProviderTest extends TestCase
         $provider = TestHelper::basicProvider([TestHelper::wellKnownResponse()], $history);
         try {
             $provider->getAccessToken('authorization_code', ['code' => 'abc', 'iss' => 'https://other.example']);
+            self::fail('Expected an issuer mismatch');
+        } catch (IdentityProviderException $e) {
+            self::assertStringContainsString('Issuer mismatch', $e->getMessage());
+            self::assertCount(1, $history, 'Only discovery should have been requested');
+        }
+    }
+
+    public static function indirectCodeGrants(): array
+    {
+        return [
+            'alias' => ['authorization-code', []],
+            'overridden grant_type' => ['client_credentials', ['grant_type' => 'authorization_code']],
+        ];
+    }
+
+    #[DataProvider('indirectCodeGrants')]
+    public function testCallbackIssuerIsCheckedForIndirectCodeGrants(string $grant, array $options): void
+    {
+        $history = [];
+        $provider = TestHelper::basicProvider([TestHelper::wellKnownResponse()], $history);
+        try {
+            $provider->getAccessToken($grant, $options + ['code' => 'abc', 'iss' => 'https://other.example']);
             self::fail('Expected an issuer mismatch');
         } catch (IdentityProviderException $e) {
             self::assertStringContainsString('Issuer mismatch', $e->getMessage());
